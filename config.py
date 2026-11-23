@@ -80,9 +80,14 @@ MEMORY_SUMMARIZE_AFTER = int(os.getenv("MEMORY_SUMMARIZE_AFTER", "30"))  # summa
 # ---------------------------------------------------------------------------
 # Wake word + barge-in (realtime controls — used by the realtime loop)
 # ---------------------------------------------------------------------------
-USE_WAKE_WORD = str(os.getenv("USE_WAKE_WORD", "0")) == "1"
+def _env_flag(name: str, default: str = "0") -> bool:
+    """Read an on/off environment variable without surprising inversions."""
+    return str(os.getenv(name, default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+USE_WAKE_WORD = _env_flag("USE_WAKE_WORD")
 WAKE_WORD_MODEL = os.getenv("WAKE_WORD_MODEL", "hey_jarvis")  # openWakeWord pretrained name
-WAKE_WORD_THRESHOLD = float(os.getenv("WAKE_WORD_THRESHOLD", "0.5"))
+WAKE_WORD_THRESHOLD = float(os.getenv("WAKE_WORD_THRESHOLD", "0.2"))
 USE_BARGE_IN = str(os.getenv("USE_BARGE_IN", "1")) == "1"
 # Energy (normalized RMS) the mic must exceed to count as the user talking over
 # Nova. Kept high to resist the speakers' echo; lower it if using headphones.
@@ -91,6 +96,9 @@ BARGE_RMS_THRESHOLD = float(os.getenv("BARGE_RMS_THRESHOLD", "0.06"))
 # WITHOUT needing the wake word again. After this many seconds of silence she goes
 # back to sleep (waits for the wake word). Also the idle trigger for AFK status.
 SLEEP_AFTER_S = float(os.getenv("SLEEP_AFTER_S", "300"))
+# Start ready for conversation after launch, even when wake-word mode is enabled.
+# After SLEEP_AFTER_S of silence Nova returns to wake-word-only listening.
+START_AWAKE = _env_flag("START_AWAKE", "1")
 
 # ---------------------------------------------------------------------------
 # Proactive Nova — she speaks up on her own (reminders, long-activity nudges,

@@ -37,6 +37,9 @@ Make her feel instant, and make commands dependable.
 - Talk to Ollama on `127.0.0.1`, not `localhost` (saved ~2 s per request); preload qwen + Piper at startup and on wake.
 - Model ladder (`brain/model_ladder.py`): biggest brain that fits free VRAM, steps down while gaming.
 - `scripts/bench_models.py`: measures first-sentence latency, tok/s, and whether commands really call their tool.
+- Model ladder is live: qwen3:14b (daily) -> 8b -> 4b, picked from free VRAM. qwen3.6:35b-a3b is
+  installed and runs (32 tok/s, 12.4 GB VRAM + 9.9 GB RAM) but is on-demand only: ~10.7 s per
+  LLM command. Needs OLLAMA_FLASH_ATTENTION=0 or Ollama crashes loading it.
 - Measured: chat's first sentence 3.6 s → ~0.3 s; a tool command 8 s → ~4 s; instant commands ~0 s.
 **Done when:** first words come about a second after you stop talking, and "open Steam" always opens Steam.
 

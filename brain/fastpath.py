@@ -115,6 +115,10 @@ def _skill(name: str, args: Optional[dict] = None, remember: bool = False) -> Ca
     return lambda _m, _raw: (_say(name, args), remember)
 
 
+def _switch_model(m, _raw) -> Reply:
+    return _say("switch_model", {"model": m.group("model")}), False
+
+
 def _open(m, _raw) -> Optional[Reply]:
     from skills.apps import _APPS, _find_shortcut
     from skills.web import _WEBSITES
@@ -146,6 +150,10 @@ _TIME = (
 )
 
 _RULES: List[Tuple[str, Callable]] = [
+    # Model switching is control-plane work: do it directly so it works even
+    # when the current model cannot call tools (for example Gemma).
+    (r"(?:switch to|use|change to) (?P<model>.+?)(?: model| brain)?", _switch_model),
+    (r"(?:go )?back to (?P<model>automatic|auto|default|ladder)", _switch_model),
     # --- timers & reminders (before "open/start", which would grab "start a timer")
     (rf"(?:(?:set|start) )?(?:a |an )?(?:timer|alarm) for {_NUM} {_UNIT}", _timer),
     (rf"(?:(?:set|start) )?(?:a |an )?{_NUM}[ -]{_UNIT} (?:timer|alarm)", _timer),

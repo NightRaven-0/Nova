@@ -24,6 +24,7 @@ from config import (
     WAKE_WORD_MODEL,
     WAKE_WORD_THRESHOLD,
     SLEEP_AFTER_S,
+    START_AWAKE,
     USE_PROACTIVE,
     PROACTIVE_ACTIVITY_HOURS,
     PROACTIVE_RAM_ALERT,
@@ -97,7 +98,9 @@ def run_realtime() -> None:
     # Awake = in an active conversation (listens to every turn, no wake word needed).
     # Asleep = dormant, waiting for the wake word. With no wake word configured she
     # is always awake.
-    awake = detector is None
+    # A fresh launch should be ready to use.  Wake-word mode takes over after
+    # the normal idle timeout instead of making Nova appear to sleep instantly.
+    awake = detector is None or START_AWAKE
 
     while True:
         if detector and not awake:

@@ -30,8 +30,9 @@ from config import (
 _UP_MARGIN_GB = 1.0   # need this much *extra* headroom before stepping up
 _COOLDOWN_S = 20.0    # never switch more often than this (anti-flapping)
 
+_INSTALLED_TTL_S = 15.0
 _state = {"current": None, "last_switch": 0.0, "last_check": 0.0, "pinned": False,
-          "installed": None, "warned": False}
+          "installed": None, "installed_at": 0.0, "warned": False}
 
 
 def _ollama_root() -> str:
@@ -64,16 +65,25 @@ def ladder() -> List[Tuple[str, float]]:
     return out
 
 
-def installed_tags() -> set:
-    """Model tags Ollama actually has pulled (cached; a pull mid-session is rare)."""
-    if _state["installed"] is None:
-        try:
-            tags = _api("/api/tags").get("models", [])
-            _state["installed"] = {m.get("name", "") for m in tags} | \
-                                  {m.get("name", "").split(":")[0] for m in tags}
-        except Exception:
-            _state["installed"] = set()
-    return _state["installed"]
+def installed_tags(refresh: bool = False) -> Optional[set]:
+    """Model tags Ollama currently has pulled.
+
+    Refresh periodically so a model pulled while Nova is running is usable
+    without restarting.  ``None`` means Ollama could not be reached; an empty
+    set means it replied but has no models.
+    """
+    now = time.time()
+    if (not refresh and _state["installed"] is not None
+            and now - _state["installed_at"] < _INSTALLED_TTL_S):
+        return _state["installed"]
+    try:
+        tags = _api("/api/tags").get("models", [])
+        names = {m.get("name", "") for m in tags if m.get("name")}
+        _state.update(installed=names | {name.split(":")[0] for name in names},
+                      installed_at=now)
+        return _state["installed"]
+    except Exception:
+        return None
 
 
 def free_vram_gb() -> Optional[float]:
@@ -105,7 +115,8 @@ def _our_vram_gb() -> float:
 
 def choose() -> Optional[str]:
     """The best installed model for the VRAM available right now."""
-    rungs = [(tag, gb) for tag, gb in ladder() if tag in installed_tags()]
+    installed = installed_tags()
+    rungs = [(tag, gb) for tag, gb in ladder() if installed and tag in installed]
     if not rungs:
         return None
     free = free_vram_gb()

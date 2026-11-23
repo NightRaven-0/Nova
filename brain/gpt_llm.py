@@ -560,14 +560,12 @@ def warm_up_model() -> None:
 MODEL_ALIASES = {
     # the -nova variants are derived models with num_gpu/num_ctx baked in
     # (Ollama's OpenAI endpoint ignores per-request options)
-    "biggest": "qwen3.6-nova:35b-a3b",
-    "big": "qwen3.6-nova:35b-a3b",
-    "best": "qwen3.6-nova:35b-a3b",
-    "smartest": "qwen3.6-nova:35b-a3b",
     "qwen 3.6": "qwen3.6-nova:35b-a3b",
     "medium": "qwen3:14b",
     "mid": "qwen3:14b",
     "qwen 14": "qwen3:14b",
+    "qwen 14b": "qwen3:14b",
+    "14b": "qwen3:14b",
     "qwen": "qwen3:8b",
     "qwen 3": "qwen3:8b",
     "qwen three": "qwen3:8b",
@@ -578,11 +576,55 @@ MODEL_ALIASES = {
 }
 
 
+def _model_key(value: str) -> str:
+    """Comparable spoken/tag form: qwen3:31b-a3b -> qwen 3 31b a3b."""
+    value = (value or "").lower()
+    value = re.sub(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", " ", value)
+    return re.sub(r"[^a-z0-9]+", " ", value).strip()
+
+
+def _largest_installed_model(installed) -> str | None:
+    """Return the installed Ollama tag with the largest advertised B size."""
+    candidates = [tag for tag in installed if ":" in tag]
+    if not candidates:
+        return None
+
+    def size(tag: str) -> float:
+        match = re.search(r"(?:^|[^0-9])(\d+(?:\.\d+)?)\s*b\b", tag.lower())
+        return float(match.group(1)) if match else -1.0
+
+    return max(candidates, key=size)
+
+
+def resolve_model_name(name: str, installed=None) -> str:
+    """Resolve an alias or an installed Ollama tag spoken without punctuation."""
+    key = _model_key(re.sub(r"\b(?:the|model|brain|one)\b", "", name or ""))
+    if installed and key in {"biggest", "big", "best", "smartest"}:
+        largest = _largest_installed_model(installed)
+        if largest:
+            return largest
+    tag = MODEL_ALIASES.get(key, (name or "").strip())
+    if not installed:
+        return tag
+    if tag in installed:
+        return tag
+    wanted = _model_key(tag)
+    # Exact normalized matches cover speech such as "qwen 31b a3b".
+    matches = [candidate for candidate in installed
+               if ":" in candidate and _model_key(candidate) == wanted]
+    if len(matches) == 1:
+        return matches[0]
+    # If the recognizer loses punctuation/version wording, preserve only an
+    # unambiguous installed match rather than guessing a different model.
+    wanted_words = set(wanted.split())
+    matches = [candidate for candidate in installed if ":" in candidate
+               and wanted_words and wanted_words <= set(_model_key(candidate).split())]
+    return matches[0] if len(matches) == 1 else tag
+
+
 def set_active_model(name: str) -> str:
     """Switch the live LLM for subsequent replies. Returns the resolved tag."""
-    key = (name or "").strip().lower()
-    key = re.sub(r"\s+", " ", re.sub(r"\b(?:the|model|brain|one)\b", "", key)).strip() or key
-    tag = MODEL_ALIASES.get(key, key)
+    tag = resolve_model_name(name)
     _get_brain().model = tag
     return tag
 
