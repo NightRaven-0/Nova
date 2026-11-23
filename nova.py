@@ -1,6 +1,6 @@
 from utils.cli import print_banner, is_exit_command, print_you, print_status, NovaLine
 from stt.recognizer import listen_and_transcribe
-from brain.gpt_llm import ask_gpt_stream
+from brain.gpt_llm import ask_gpt_stream, get_active_model
 from tts.speaker import speak, speak_stream
 from representation import build_phase1_processor
 from config import USE_WAKE_WORD, USE_BARGE_IN
@@ -28,6 +28,8 @@ def _simple_loop():
         if is_exit_command(user_input):
             speak("Goodbye!")
             print_status("goodbye")
+            from brain import model_ladder
+            model_ladder.unload(get_active_model())
             break
 
         line = NovaLine()

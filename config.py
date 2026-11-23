@@ -88,6 +88,7 @@ def _env_flag(name: str, default: str = "0") -> bool:
 USE_WAKE_WORD = _env_flag("USE_WAKE_WORD")
 WAKE_WORD_MODEL = os.getenv("WAKE_WORD_MODEL", "hey_jarvis")  # openWakeWord pretrained name
 WAKE_WORD_THRESHOLD = float(os.getenv("WAKE_WORD_THRESHOLD", "0.2"))
+WAKE_DEBUG = _env_flag("WAKE_DEBUG")  # prints live custom-model scores while sleeping
 USE_BARGE_IN = str(os.getenv("USE_BARGE_IN", "1")) == "1"
 # Energy (normalized RMS) the mic must exceed to count as the user talking over
 # Nova. Kept high to resist the speakers' echo; lower it if using headphones.

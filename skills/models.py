@@ -27,11 +27,14 @@ def switch_model(args: dict) -> str:
     if not model:
         return "Which model? For example fast, medium, big, or automatic."
     from brain import model_ladder  # late imports avoid a circular import
-    from brain.gpt_llm import resolve_model_name, set_active_model, warm_up_model
+    from brain.gpt_llm import get_active_model, resolve_model_name, set_active_model, warm_up_model
+    from utils.cli import print_status
 
     if model.lower() in ("auto", "automatic", "ladder", "whatever fits", "default"):
         model_ladder.unpin()
-        tag = model_ladder.apply(force=True)
+        tag = model_ladder.apply(
+            force=True, on_switch=lambda old, new: print_status(f"brain: {old} -> {new} (automatic)")
+        )
         if not tag:
             return "Automatic model picking is off, so I'm staying on the configured brain."
         return f"Back on automatic — running {tag}, and I'll step down if the GPU gets busy."
@@ -42,7 +45,11 @@ def switch_model(args: dict) -> str:
     tag = resolve_model_name(model, installed)
     if tag not in installed:
         return f"I don't have {tag} pulled yet, so I'm staying on what I've got."
+    old = get_active_model()
     set_active_model(tag)
     model_ladder.note_manual_switch(tag)
+    if old != tag:
+        model_ladder.unload(old)
+        print_status(f"brain: {old} -> {tag} (requested)")
     warm_up_model()
     return f"Okay, switching my brain to {tag}. It takes effect now."

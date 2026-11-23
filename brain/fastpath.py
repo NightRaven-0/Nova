@@ -119,6 +119,15 @@ def _switch_model(m, _raw) -> Reply:
     return _say("switch_model", {"model": m.group("model")}), False
 
 
+def _set_mode(m, _raw) -> Reply:
+    return _say("set_assistant_mode", {"mode": m.group("mode")}), False
+
+
+def _confirm_power(m, _raw) -> Reply:
+    from skills.system import confirm_power_action
+    return confirm_power_action(m.group("action")), False
+
+
 def _open(m, _raw) -> Optional[Reply]:
     from skills.apps import _APPS, _find_shortcut
     from skills.web import _WEBSITES
@@ -150,6 +159,8 @@ _TIME = (
 )
 
 _RULES: List[Tuple[str, Callable]] = [
+    # Modes are local control-plane commands, never dependent on an LLM tool call.
+    (r"(?P<mode>work|gaming|automatic|auto|default)(?: mode)?", _set_mode),
     # Model switching is control-plane work: do it directly so it works even
     # when the current model cannot call tools (for example Gemma).
     (r"(?:switch to|use|change to) (?P<model>.+?)(?: model| brain)?", _switch_model),
@@ -191,6 +202,9 @@ _RULES: List[Tuple[str, Callable]] = [
      _skill("power_control", {"action": "lock"})),
     (r"(?:cancel|abort|stop) (?:the )?(?:shutdown|restart)",
      _skill("power_control", {"action": "cancel"})),
+    (r"(?:put )?(?:my |the )?(?:pc|computer|laptop|system)? ?to sleep|sleep (?:my |the )?(?:pc|computer|laptop|system)",
+     _skill("power_control", {"action": "sleep"})),
+    (r"confirm (?P<action>sleep|shutdown|restart)", _confirm_power),
     # --- open apps & sites (last: only fires if the target really resolves)
     (r"(?:open|launch|start|run|pull up|bring up|fire up) (?P<target>.+)", _open),
 ]

@@ -12,7 +12,7 @@ from utils.cli import (
     print_banner, is_exit_command, is_sleep_command,
     print_you, print_nova, print_status, NovaLine,
 )
-from brain.gpt_llm import ask_gpt_stream, cancel_reply, warm_up_model
+from brain.gpt_llm import ask_gpt_stream, cancel_reply, get_active_model, warm_up_model
 from brain import model_ladder
 from representation import build_phase1_processor
 from stt.recognizer import listen_and_transcribe
@@ -23,6 +23,7 @@ from config import (
     USE_WAKE_WORD,
     WAKE_WORD_MODEL,
     WAKE_WORD_THRESHOLD,
+    WAKE_DEBUG,
     SLEEP_AFTER_S,
     START_AWAKE,
     USE_PROACTIVE,
@@ -58,7 +59,7 @@ def run_realtime() -> None:
     if USE_WAKE_WORD:
         from wake.wake_word import WakeWordDetector
         print(f"[wake] loading '{WAKE_WORD_MODEL}'...")
-        detector = WakeWordDetector(WAKE_WORD_MODEL, WAKE_WORD_THRESHOLD)
+        detector = WakeWordDetector(WAKE_WORD_MODEL, WAKE_WORD_THRESHOLD, WAKE_DEBUG)
 
     # Proactive monitor: a background thread that queues nudges (reminders,
     # long-activity, resource alerts) for us to speak. It never touches audio.
@@ -148,6 +149,7 @@ def run_realtime() -> None:
         if is_exit_command(user_input):
             speak("Goodbye!")
             print_status("goodbye")
+            model_ladder.unload(get_active_model())
             break
 
         if is_sleep_command(user_input):

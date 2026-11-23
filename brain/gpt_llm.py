@@ -596,6 +596,19 @@ def _largest_installed_model(installed) -> str | None:
     return max(candidates, key=size)
 
 
+def smallest_installed_model(installed) -> str | None:
+    """Return the installed Ollama tag with the smallest advertised B size."""
+    candidates = [tag for tag in installed if ":" in tag]
+    if not candidates:
+        return None
+
+    def size(tag: str) -> float:
+        match = re.search(r"(?:^|[^0-9])(\d+(?:\.\d+)?)\s*b\b", tag.lower())
+        return float(match.group(1)) if match else float("inf")
+
+    return min(candidates, key=size)
+
+
 def resolve_model_name(name: str, installed=None) -> str:
     """Resolve an alias or an installed Ollama tag spoken without punctuation."""
     key = _model_key(re.sub(r"\b(?:the|model|brain|one)\b", "", name or ""))
