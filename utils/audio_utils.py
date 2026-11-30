@@ -5,6 +5,20 @@ from __future__ import annotations
 
 import numpy as np
 import sounddevice as sd
+from config import UTTERANCE_SILENCE_MS
+
+_interrupted_audio = None
+
+
+def keep_interruption(audio):
+    global _interrupted_audio
+    _interrupted_audio = audio
+
+
+def take_interruption():
+    global _interrupted_audio
+    audio, _interrupted_audio = _interrupted_audio, None
+    return audio
 
 
 def rms(frame: np.ndarray) -> float:
@@ -19,9 +33,10 @@ def record_utterance(
     mic_index=None,
     frame_ms: int = 30,
     silence_threshold: float = 0.012,
-    silence_ms: int = 800,
+    silence_ms: int = UTTERANCE_SILENCE_MS,
     max_seconds: float = 15.0,
     start_timeout_s: float | None = None,
+    initial_audio: np.ndarray | None = None,
 ) -> np.ndarray | None:
     """Record a single spoken utterance using a simple energy VAD.
 
@@ -36,8 +51,8 @@ def record_utterance(
         None if start_timeout_s is None else int(start_timeout_s * 1000 / frame_ms)
     )
 
-    captured: list[np.ndarray] = []
-    started = False
+    captured: list[np.ndarray] = [initial_audio] if initial_audio is not None and initial_audio.size else []
+    started = bool(captured)
     silent_run = 0
     waited = 0
 

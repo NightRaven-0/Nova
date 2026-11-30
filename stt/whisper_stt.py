@@ -50,6 +50,7 @@ from config import (  # noqa: E402
     WHISPER_COMPUTE_TYPE,
     SAMPLE_RATE,
     MIC_INDEX,
+    WHISPER_BEAM_SIZE,
 )
 from utils.audio_utils import record_utterance  # noqa: E402
 
@@ -65,7 +66,7 @@ def transcribe_buffer(audio: np.ndarray) -> str:
     segments, _info = _model.transcribe(
         audio,
         language="en",
-        beam_size=5,
+        beam_size=WHISPER_BEAM_SIZE,
         vad_filter=True,
     )
     return " ".join(seg.text for seg in segments).strip()
@@ -75,9 +76,11 @@ def listen_and_transcribe(start_timeout_s=None):
     """One-shot: wait for an utterance, then transcribe it. Returns None if
     nothing was spoken within `start_timeout_s` seconds (idle)."""
     from utils.cli import show_listening, clear_line
+    from utils.audio_utils import take_interruption
     show_listening()
     audio = record_utterance(
-        samplerate=SAMPLE_RATE, mic_index=MIC_INDEX, start_timeout_s=start_timeout_s
+        samplerate=SAMPLE_RATE, mic_index=MIC_INDEX, start_timeout_s=start_timeout_s,
+        initial_audio=take_interruption(),
     )
     clear_line()
     if audio is None:

@@ -135,7 +135,7 @@ THINK_MODELS = {m.strip() for m in os.getenv("THINK_MODELS", "qwen3:8b,qwen3:4b"
 # mixture-of-experts model (~3B params active per token), so it stays usable
 # with part of it in system RAM, while dense models want to fit entirely.
 # ---------------------------------------------------------------------------
-USE_MODEL_LADDER = str(os.getenv("USE_MODEL_LADDER", "1")) == "1"
+USE_MODEL_LADDER = _env_flag("USE_MODEL_LADDER", "0")
 MODEL_LADDER = os.getenv(
     "MODEL_LADDER",
     # qwen3.6-nova:35b-a3b is downloaded and runs, but Ollama 0.30.9 crashes loading it
@@ -144,6 +144,27 @@ MODEL_LADDER = os.getenv(
     "qwen3:14b:10.5,qwen3:8b:6.5,qwen3:4b:3.5",
 )
 MODEL_LADDER_CHECK_S = float(os.getenv("MODEL_LADDER_CHECK_S", "60"))
+
+# Deliberate model tiers: automatic up-sizing is opt-in, never the default.
+EVERYDAY_MODEL = os.getenv("EVERYDAY_MODEL", "qwen3:8b")
+SMART_MODEL = os.getenv("SMART_MODEL", "qwen3:14b")
+HEAVY_MODEL = os.getenv("HEAVY_MODEL", "qwen3.6-nova:35b-a3b")
+GAMING_MODEL = os.getenv("GAMING_MODEL", "qwen3:4b")
+EXPERIMENTAL_MODEL = os.getenv("EXPERIMENTAL_MODEL", "qwen3.5:2b")
+VISION_MODEL = os.getenv("VISION_MODEL", EXPERIMENTAL_MODEL)
+MODEL_KEEP_ALIVE = os.getenv("MODEL_KEEP_ALIVE", "30m")
+GAME_PROCESS_NAMES = {s.strip().lower() for s in os.getenv("GAME_PROCESS_NAMES", "").split(",") if s.strip()}
+SESSION_PATH = os.getenv("SESSION_PATH", os.path.join("data", "session.json"))
+SESSION_SNAPSHOT_S = float(os.getenv("SESSION_SNAPSHOT_S", "15"))
+STARTUP_APPS = [s.strip() for s in os.getenv("STARTUP_APPS", "brave,discord,steam").split(",") if s.strip()]
+USE_SCREEN_CONTEXT = _env_flag("USE_SCREEN_CONTEXT", "1")
+COMPANION_NUDGES = _env_flag("COMPANION_NUDGES", "1")
+COMPANION_INTERVAL_S = float(os.getenv("COMPANION_INTERVAL_S", "600"))
+BARGE_RMS_THRESHOLD = float(os.getenv("BARGE_RMS_THRESHOLD", "0.015"))
+BARGE_MIN_MS = int(os.getenv("BARGE_MIN_MS", "160"))
+BARGE_USE_VAD = _env_flag("BARGE_USE_VAD", "1")
+UTTERANCE_SILENCE_MS = int(os.getenv("UTTERANCE_SILENCE_MS", "450"))
+WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "1"))
 
 # ---------------------------------------------------------------------------
 # Derived / legacy flags (kept for backward compatibility)

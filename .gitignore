@@ -26,6 +26,9 @@ training/
 # --- Runtime state & logs (user-specific, auto-generated) ---
 logs/
 data/*.json
+data/*.jsonl
+data/*.tmp
+downloads/
 artifacts/
 
 # --- Editor / OS cruft ---
