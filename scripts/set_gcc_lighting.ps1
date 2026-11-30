@@ -72,10 +72,17 @@ try {
         }
     }
     $controls = $window.FindAll($scope, $all)
-    $profile = @($controls | Where-Object {
+    $rgbPanels = @($controls | Where-Object {
+        -not $_.Current.IsOffscreen -and
+        ($_.Current.AutomationId -match 'RGB_Motherboard|RGBMotherboard|RGB_Sync_UI' -or
+         $_.Current.ClassName -match 'ucRGB_Motherboard|RGB_Sync_UI')
+    })
+    if ($rgbPanels.Count -ne 1) { throw 'GCC did not expose one identifiable RGB Fusion panel. Open RGB Fusion; no other settings will be touched.' }
+    $profile = @($rgbPanels[0].FindAll($scope, $all) | Where-Object {
         $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox -and
         -not $_.Current.IsOffscreen -and
-        ($_.Current.AutomationId -match 'profile' -or $_.Current.Name -match '^profile')
+        ($_.Current.AutomationId -match 'profile' -or $_.Current.Name -match '^profile' -or
+         [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_).Current.ClassName -match 'ucProfileComboBox')
     })
     if ($profile.Count -ne 1) { throw 'Open GCC RGB Fusion so its single profile selector is visible; no preset was changed.' }
     $expand = $null
