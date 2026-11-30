@@ -23,7 +23,7 @@ Reply = Tuple[str, bool]  # (what Nova says, whether to keep the turn in memory)
 # ---------------------------------------------------------------------------
 _LEAD = re.compile(
     r"^(?:(?:hey|ok|okay)\s+)?nova\s+"
-    r"|^(?:please|can you|could you|would you|will you|go ahead and|just)\s+"
+    r"|^(?:please|can you|could you|would you|will you|go ahead and|just|and then|and|also)\s+"
 )
 _TRAIL = re.compile(r"\s+(?:please|for me|right now|now|nova|thanks|thank you)$")
 
@@ -153,18 +153,19 @@ def _lighting(m, _raw):
 
 
 def _window_command(m, _raw):
-    action = {"minimise": "minimize", "quit": "close"}.get(m.group("action"), m.group("action"))
+    action = {"minimise": "minimize", "maximise": "maximize", "quit": "close"}.get(m.group("action"), m.group("action"))
     app = (m.groupdict().get("app") or "current window").strip()
     app = re.sub(r"^(?:the |my )?(?:app(?:lication)? )?", "", app).strip() or "current window"
     return _say("control_app_windows", {"action": action, "app": app}), False
 
 
 def _open(m, _raw) -> Optional[Reply]:
-    from nova.skills.apps import _APPS, _find_shortcut
+    from nova.skills.apps import _APPS, _find_shortcut, canonical_app
     from nova.skills.web import _WEBSITES
 
     target = re.sub(r"^(?:(?:up|the|my)\s+)+", "", m.group("target"))
     target = re.sub(r"\s+(?:app|application|website|site)$", "", target)
+    target = canonical_app(target)
     if target in _APPS:
         return _say("open_application", {"app": target}), True
     if target in _WEBSITES:
@@ -208,7 +209,7 @@ _RULES: List[Tuple[str, Callable]] = [
     (r"(?:cancel|discard) (?:the )?(?:reply|message|draft)",
      lambda m, raw: (__import__("nova.skills.messages", fromlist=["discard_pending"]).discard_pending(), False)),
     (r"(?P<kind>companion|quiet) mode", lambda m, raw: (_companion_mode(m.group("kind")), False)),
-    (r"(?P<action>minimize|minimise|close|restore|quit)(?: (?P<app>.+))?", _window_command),
+    (r"(?P<action>minimize|minimise|maximize|maximise|close|restore|quit)(?: (?P<app>.+))?", _window_command),
     # Model switching is control-plane work: do it directly so it works even
     # when the current model cannot call tools (for example Gemma).
     (r"(?:switch to|use|change to) (?P<model>.+?)(?: model| brain)?", _switch_model),

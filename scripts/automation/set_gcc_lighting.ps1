@@ -3,151 +3,234 @@ param(
     [ValidateSet('white', 'aorus', 'lights off')][string]$Mode,
     [string]$GccDirectory = 'C:\Program Files\GIGABYTE\Control Center'
 )
-# This adapter is limited to existing RGB presets. No profile file is modified.
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$stage = 'verify saved presets'
-$controls = @()
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$script:stage = 'verify saved presets'
+$script:controls = @()
+$script:backgroundError = $null
+$window = $null
+$originalHandle = [IntPtr]::Zero
+$wasVisible = $false
+$wasMinimized = $false
+$presented = $false
+$success = $false
+$message = ''
 
-function Result([bool]$ok, [string]$message) {
-    $diagnostics = @($controls | Select-Object -First 120 | ForEach-Object {
-        try { @{name=$_.Current.Name; id=$_.Current.AutomationId; class=$_.Current.ClassName; type=$_.Current.ControlType.ProgrammaticName} } catch {}
+function Read-Controls($root) {
+    $script:controls = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                                      [System.Windows.Automation.Condition]::TrueCondition))
+    return $script:controls
+}
+
+function Profile-Name($item) {
+    $name = $item.Current.Name
+    if (-not $name) {
+        $texts = $item.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Text))
+        $name = ($texts | ForEach-Object { $_.Current.Name }) -join ' '
+    }
+    return (($name -replace '^\s*(?:Profile\s*)?\d+\s*[:.\-]?\s*', '').Trim().ToLowerInvariant())
+}
+
+function Find-GccWindow {
+    $processIds = @(Get-Process -Name GCC -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    if (-not $processIds.Count) { return $null }
+    $candidates = @([NovaGccNative]::Windows() | Where-Object {
+        $_.ProcessId -in $processIds -and $_.Title -match 'GIGABYTE|Control\s*Center|GCC' -and $_.Area -gt 10000
+    } | Sort-Object Area -Descending)
+    if (-not $candidates.Count) { return $null }
+    return [System.Windows.Automation.AutomationElement]::FromHandle($candidates[0].Handle)
+}
+
+function Find-RgbProfile($root) {
+    $controls = @(Read-Controls $root)
+    $rgb = @($controls | Where-Object {
+        $_.Current.Name -match '^RGB\s*Fusion$' -or $_.Current.AutomationId -match '^btn_?RGB(Fusion)?$'
     })
-    @{ok=$ok; message=$message; stage=$stage; controls=$diagnostics} | ConvertTo-Json -Depth 5 -Compress
+    if ($rgb.Count -eq 1) {
+        $pattern = $null
+        if ($rgb[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+            $pattern.Invoke()
+            Start-Sleep -Milliseconds 250
+        } elseif ($rgb[0].TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+            $pattern.Select()
+            Start-Sleep -Milliseconds 250
+        }
+        $controls = @(Read-Controls $root)
+    }
+    $script:stage = 'find RGB profile selector'
+    $combos = @($controls | Where-Object {
+        if ($_.Current.ControlType -ne [System.Windows.Automation.ControlType]::ComboBox) { return $false }
+        $parent = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_)
+        $_.Current.AutomationId -match 'profile|profcombo' -or $_.Current.Name -match '^profile' -or
+            ($null -ne $parent -and $parent.Current.ClassName -match 'ucProfileComboBox|profcombo')
+    })
+    $verified = @()
+    foreach ($combo in $combos) {
+        $expand = $null
+        try {
+            if ($combo.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expand)) {
+                $expand.Expand()
+                Start-Sleep -Milliseconds 150
+            }
+            $items = @($combo.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                    [System.Windows.Automation.ControlType]::ListItem)))
+            $known = @($items | Where-Object { (Profile-Name $_) -in @('white','aorus','off') })
+            $distinct = @($known | ForEach-Object { Profile-Name $_ } | Select-Object -Unique)
+            if ($distinct.Count -lt 2) { continue }
+            $target = @($known | Where-Object { (Profile-Name $_) -eq $script:label })
+            if ($target.Count -eq 1) {
+                $verified += [pscustomobject]@{Combo=$combo; Item=$target[0]}
+            }
+        } finally {
+            if ($null -ne $expand) { try { $expand.Collapse() } catch {} }
+        }
+    }
+    if ($verified.Count -ne 1) {
+        throw 'GCC did not expose one RGB profile selector with the saved white/aorus/off presets.'
+    }
+    return $verified[0]
+}
+
+function Apply-RgbPreset($root) {
+    $profile = Find-RgbProfile $root
+    $script:stage = 'select RGB preset'
+    $select = $null
+    if (-not $profile.Item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$select)) {
+        throw 'The verified RGB preset does not expose SelectionItemPattern.'
+    }
+    # SelectionItemPattern does not require SetFocus on GCC's non-focusable root.
+    $select.Select()
+    Start-Sleep -Milliseconds 200
+    $panel = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($profile.Combo)
+    for ($level = 0; $level -lt 3 -and $null -ne $panel; $level++) {
+        $applyButtons = @($panel.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
+                $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+                ($_.Current.Name -ieq 'Apply' -or $_.Current.AutomationId -match '^btn_?Apply$')
+            })
+        if ($applyButtons.Count -eq 1) {
+            $invoke = $null
+            if ($applyButtons[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+                $invoke.Invoke()
+            }
+            break
+        }
+        $panel = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($panel)
+    }
+    $script:stage = 'verify active RGB preset'
+    $deadline = [DateTime]::UtcNow.AddSeconds(4)
+    do {
+        [xml]$index = Get-Content -LiteralPath (Join-Path $GccDirectory 'RGBMotherboard\index.xml') -Raw
+        $selected = @($index.ArrayOfICFileInfoIndex.ICFileInfoIndex | Where-Object {
+            [int]$_.KeyIndex -eq ($script:number - 1) -and $_.IsSelected -eq 'true'
+        })
+        if ($selected.Count -eq 1) { return }
+        Start-Sleep -Milliseconds 200
+    } until ([DateTime]::UtcNow -ge $deadline)
+    throw "GCC did not confirm preset $script:number, $script:label, as its active RGB profile."
 }
 
 try {
     $map = @{'white'=@(1,'white'); 'aorus'=@(2,'aorus'); 'lights off'=@(5,'off')}
-    $number, $label = $map[$Mode]
-    [xml]$profiles = Get-Content -LiteralPath (Join-Path $GccDirectory 'RGBMotherboard\index.xml') -Raw
-    $expected = @($profiles.ArrayOfICFileInfoIndex.ICFileInfoIndex | Where-Object {
-        [int]$_.KeyIndex -eq ($number - 1) -and $_.Description -ieq $label
+    $script:number, $script:label = $map[$Mode]
+    [xml]$index = Get-Content -LiteralPath (Join-Path $GccDirectory 'RGBMotherboard\index.xml') -Raw
+    $expected = @($index.ArrayOfICFileInfoIndex.ICFileInfoIndex | Where-Object {
+        [int]$_.KeyIndex -eq ($script:number - 1) -and $_.Description -ieq $script:label
     })
-    if ($expected.Count -ne 1) { throw 'The saved GCC preset number/name no longer matches the configured lighting command.' }
+    if ($expected.Count -ne 1) { throw 'The saved GCC preset names/numbers no longer match.' }
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
-    $scope = [System.Windows.Automation.TreeScope]::Descendants
-    $all = [System.Windows.Automation.Condition]::TrueCondition
-
-    function GccWindow {
-        $windows = @([System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-            [System.Windows.Automation.TreeScope]::Children, $all) | Where-Object {
-                $processId = $_.Current.ProcessId
-                try {
-                    $process = Get-Process -Id $processId -ErrorAction Stop
-                    $process.ProcessName -eq 'GCC' -and $_.Current.Name -match 'GIGABYTE|Control Center|GCC'
-                } catch { $false }
-            })
-        if ($windows.Count -eq 1) { return $windows[0] }
-        return $null
-    }
-
-    $stage = 'find GCC window'
-    $window = GccWindow
-    if ($null -eq $window) {
-        $launcher = Join-Path $GccDirectory 'LaunchGCC.exe'
-        if (-not (Test-Path -LiteralPath $launcher)) { throw 'The GCC launcher was not found.' }
-        Start-Process -FilePath $launcher -WorkingDirectory $GccDirectory -WindowStyle Hidden | Out-Null
-        $deadline = [DateTime]::UtcNow.AddSeconds(15)
-        do {
-            Start-Sleep -Milliseconds 300
-            $window = GccWindow
-        } until ($null -ne $window -or [DateTime]::UtcNow -gt $deadline)
-    }
-    if ($null -eq $window) { throw 'Open GCC first and dismiss any launch prompts, then try again.' }
-    $pattern = $null
-    if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$pattern)) {
-        $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
-    }
-    $window.SetFocus()
-
-    $stage = 'open RGB Fusion'
-    # Navigate only through an identified RGB Fusion control; never guess coordinates.
-    $controls = $window.FindAll($scope, $all)
-    $rgb = @($controls | Where-Object { $_.Current.Name -match '^RGB\s*Fusion$' -and -not $_.Current.IsOffscreen })
-    if ($rgb.Count -eq 1) {
-        $invoke = $null
-        if ($rgb[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
-            $invoke.Invoke()
-            Start-Sleep -Milliseconds 500
-        } else {
-            $selection = $null
-            if ($rgb[0].TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) {
-                $selection.Select()
-                Start-Sleep -Milliseconds 500
-            }
-        }
-    }
-    $controls = $window.FindAll($scope, $all)
-    $rgbPanels = @($controls | Where-Object {
-        -not $_.Current.IsOffscreen -and
-        ($_.Current.AutomationId -match 'RGB_Motherboard|RGBMotherboard|RGB_Sync_UI' -or
-         $_.Current.ClassName -match 'ucRGB_Motherboard|RGB_Sync_UI')
-    })
-    $stage = 'find RGB profile selector'
-    $profileControls = if ($rgbPanels.Count -eq 1) { $rgbPanels[0].FindAll($scope, $all) } else { $controls }
-    $profile = @($profileControls | Where-Object {
-        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox -and
-        -not $_.Current.IsOffscreen -and
-        ($_.Current.AutomationId -match 'profile' -or $_.Current.Name -match '^profile' -or
-         [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_).Current.ClassName -match 'ucProfileComboBox')
-    })
-    if ($profile.Count -ne 1) { throw 'Open GCC RGB Fusion so its single profile selector is visible; no preset was changed.' }
-    $stage = 'read RGB preset items'
-    $expand = $null
-    if ($profile[0].TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expand)) {
-        $expand.Expand()
-        Start-Sleep -Milliseconds 200
-    }
-    $escapedLabel = [regex]::Escape($label)
-    $labelPattern = '^(?:(?:Profile\s*)?' + $number + '\s*[:.\-]?\s*)?' + $escapedLabel + '$'
-    $items = @($profile[0].FindAll($scope, $all) | Where-Object {
-        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem
-    })
-    if ($rgbPanels.Count -ne 1) {
-        # Some WPF builds omit their RGB container from UIA. In that case the
-        # selector must expose multiple known RGB profile names before acting.
-        $knownNames = @($items | Where-Object { $_.Current.Name -imatch '^(?:(?:Profile\s*)?[125]\s*[:.\-]?\s*)?(white|aorus|off)$' } | ForEach-Object { $_.Current.Name } | Select-Object -Unique)
-        if ($knownNames.Count -lt 2) { throw 'The profile selector could not be verified as the RGB presets; no other settings were changed.' }
-    }
-    $candidates = @($items | Where-Object {
-        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and
-        $_.Current.Name -imatch $labelPattern
-    })
-    if ($candidates.Count -ne 1) { throw "GCC did not expose exactly one '$label' preset in its profile selector; nothing else was selected." }
-    $select = $null
-    if (-not $candidates[0].TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$select)) {
-        throw 'GCC does not expose a selectable RGB preset to Windows accessibility.'
-    }
-    $stage = 'select RGB preset'
-    $select.Select()
-    if ($null -ne $expand) { $expand.Collapse() }
-    Start-Sleep -Milliseconds 300
-    # Only invoke an Apply control within the RGB selector's parent panel.
-    $panel = if ($rgbPanels.Count -eq 1) { $rgbPanels[0] } else { [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($profile[0]) }
-    $applyButtons = @($panel.FindAll($scope, $all) | Where-Object {
-        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-        $_.Current.Name -ieq 'Apply' -and -not $_.Current.IsOffscreen
-    })
-    if ($applyButtons.Count -eq 1) {
-        $apply = $null
-        if ($applyButtons[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$apply)) {
-            $apply.Invoke()
-        }
-    }
-    $stage = 'verify active RGB preset'
-    $verified = $false
-    $deadline = [DateTime]::UtcNow.AddSeconds(5)
-    do {
-        [xml]$profiles = Get-Content -LiteralPath (Join-Path $GccDirectory 'RGBMotherboard\index.xml') -Raw
-        $verified = @($profiles.ArrayOfICFileInfoIndex.ICFileInfoIndex | Where-Object {
-            [int]$_.KeyIndex -eq ($number - 1) -and $_.IsSelected -eq 'true'
-        }).Count -eq 1
-        if (-not $verified) { Start-Sleep -Milliseconds 200 }
-    } until ($verified -or [DateTime]::UtcNow -gt $deadline)
-    if (-not $verified) { throw "GCC selection was requested, but its saved active profile did not confirm '$label'." }
-    Result $true "Selected GCC lighting preset $number, $label."
-} catch {
-    Result $false $_.Exception.Message
-    exit 1
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class NovaGccNative {
+ public class Entry { public IntPtr Handle; public uint ProcessId; public string Title; public long Area; }
+ public delegate bool EnumCallback(IntPtr hwnd, IntPtr extra);
+ [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+ [DllImport("user32.dll")] static extern bool EnumWindows(EnumCallback callback, IntPtr extra);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+ [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int command);
+ [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+ public static Entry[] Windows() {
+  var result = new List<Entry>();
+  EnumWindows((hwnd, extra) => {
+   uint pid; Rect rect; var text = new StringBuilder(512);
+   GetWindowThreadProcessId(hwnd, out pid); GetWindowText(hwnd, text, text.Capacity); GetWindowRect(hwnd, out rect);
+   result.Add(new Entry { Handle=hwnd, ProcessId=pid, Title=text.ToString(), Area=Math.Max(0L,(long)(rect.Right-rect.Left)*(rect.Bottom-rect.Top)) });
+   return true;
+  }, IntPtr.Zero);
+  return result.ToArray();
+ }
 }
+'@
+    $originalHandle = [NovaGccNative]::GetForegroundWindow()
+    $script:stage = 'find existing GCC window'
+    $window = Find-GccWindow
+    if ($null -ne $window) {
+        $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+        $wasVisible = [NovaGccNative]::IsWindowVisible($hwnd)
+        $wasMinimized = [NovaGccNative]::IsIconic($hwnd)
+        try {
+            Apply-RgbPreset $window
+            $success = $true
+        } catch {
+            $script:backgroundError = $_.Exception.Message
+        }
+    }
+    if (-not $success) {
+        $script:stage = 'temporarily show GCC'
+        if ($null -eq $window) {
+            $launcher = Join-Path $GccDirectory 'LaunchGCC.exe'
+            if (-not (Test-Path -LiteralPath $launcher)) { throw 'The GCC launcher was not found.' }
+            Start-Process -FilePath $launcher -WorkingDirectory $GccDirectory -WindowStyle Hidden | Out-Null
+            $deadline = [DateTime]::UtcNow.AddSeconds(12)
+            do {
+                Start-Sleep -Milliseconds 300
+                $window = Find-GccWindow
+            } until ($null -ne $window -or [DateTime]::UtcNow -ge $deadline)
+        }
+        if ($null -eq $window) { throw 'GCC has no controllable window. Open it once and dismiss any launch prompts.' }
+        $presented = $true
+        $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+        [NovaGccNative]::ShowWindowAsync($hwnd, 9) | Out-Null
+        Start-Sleep -Milliseconds 400
+        $window = Find-GccWindow
+        Apply-RgbPreset $window
+        $success = $true
+    }
+    $message = "Selected GCC lighting preset $script:number, $script:label."
+} catch {
+    $message = $_.Exception.Message
+} finally {
+    if ($presented -and $null -ne $window) {
+        $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+        if ($wasMinimized) {
+            [NovaGccNative]::ShowWindowAsync($hwnd, 6) | Out-Null
+        } elseif (-not $wasVisible) {
+            # Normal window close, returning GCC to its usual tray behavior.
+            [NovaGccNative]::PostMessage($hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+        }
+        if ($originalHandle -ne [IntPtr]::Zero) {
+            [NovaGccNative]::SetForegroundWindow($originalHandle) | Out-Null
+        }
+    }
+}
+$diagnostics = @($script:controls | Select-Object -First 180 | ForEach-Object {
+    try { @{name=$_.Current.Name; id=$_.Current.AutomationId; class=$_.Current.ClassName; type=$_.Current.ControlType.ProgrammaticName} } catch {}
+})
+@{ok=$success; message=$message; stage=$script:stage; background_error=$script:backgroundError;
+  temporary_ui=$presented; controls=$diagnostics} | ConvertTo-Json -Depth 5 -Compress
+if (-not $success) { exit 1 }

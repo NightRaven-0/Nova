@@ -239,7 +239,7 @@ SYSTEM_PROMPT = (
 _NO_THINKING = {"reasoning_effort": "none"}
 _COMMAND_RE = re.compile(
     r"\b(open|launch|start|run|close|quit|play|pause|resume|skip|next|previous|"
-    r"volume|mute|unmute|search|google|look up|remind|reminder|timer|alarm|"
+    r"volume|mute|unmute|minimize|minimise|maximize|maximise|restore|search|google|look up|remind|reminder|timer|alarm|"
     r"switch (to|model)|use qwen|use gemma|shut ?down|restart|lock|sign out|"
     r"note|notes|type|dictate|roast|vibe|sass|time|date|screenshot|screen|reply|message|download|browse|lighting)\b",
     re.IGNORECASE,

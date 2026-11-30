@@ -8,6 +8,7 @@
 # *match* — never executed — so there is no injection surface.
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,7 +37,38 @@ _APPS = {
 _PROCESS_APPS = {"brave.exe": "brave", "discord.exe": "discord", "steam.exe": "steam",
                  "code.exe": "visual studio code", "chrome.exe": "chrome", "msedge.exe": "edge",
                  "firefox.exe": "firefox", "spotify.exe": "spotify", "notepad.exe": "notepad",
-                 "obs64.exe": "obs studio", "vlc.exe": "vlc", "telegram.exe": "telegram"}
+                 "obs64.exe": "obs studio", "vlc.exe": "vlc", "telegram.exe": "telegram",
+                 "taskmgr.exe": "task manager", "windowsterminal.exe": "terminal",
+                 "calculatorapp.exe": "calculator", "calc.exe": "calculator",
+                 "mspaint.exe": "paint", "paintapp.exe": "paint", "explorer.exe": "file explorer",
+                 "systemsettings.exe": "settings", "gcc.exe": "gigabyte control center",
+                 "youtube music.exe": "youtube music", "youtubemusic.exe": "youtube music"}
+
+
+def app_key(value):
+    return re.sub(r"[^a-z0-9]", "", value.lower().removesuffix(".exe"))
+
+
+def canonical_app(value):
+    value = value.strip().lower()
+    aliases = {"taskmgr": "task manager", "taskmanager": "task manager",
+               "fileexplorer": "file explorer", "explorer": "file explorer",
+               "googlechrome": "chrome", "microsoftedge": "edge", "browser": "brave",
+               "vscode": "visual studio code", "code": "visual studio code",
+               "windowsterminal": "terminal", "calc": "calculator",
+               "gcc": "gigabyte control center", "controlcenter": "gigabyte control center",
+               "gigabytecontrolcenter": "gigabyte control center", "youtubemusic": "youtube music"}
+    return aliases.get(app_key(value), value)
+
+
+def process_names_for_app(app):
+    app = canonical_app(app)
+    names = {process for process, alias in _PROCESS_APPS.items() if canonical_app(alias) == app}
+    for alias, (kind, target) in _APPS.items():
+        if kind == "exe" and canonical_app(alias) == app:
+            names.add(target.lower())
+    names.add(app + ".exe")
+    return names
 
 
 def app_for_process(process):
@@ -49,8 +81,7 @@ def app_for_process(process):
 
 def is_running(app):
     import psutil
-    names = {process for process, alias in _PROCESS_APPS.items() if alias == app.lower()}
-    names.add(app.lower() + ".exe")
+    names = process_names_for_app(app)
     return any((p.info["name"] or "").lower() in names for p in psutil.process_iter(["name"]))
 
 
@@ -115,7 +146,8 @@ def _find_shortcut(app: str):
 @skill(
     name="open_application",
     description=(
-        "Open an INSTALLED desktop application on Windows by name — e.g. steam, "
+        "Open an installed Windows app, bringing its existing window forward when available. "
+        "Launch a new process only if no window exists — e.g. steam, "
         "discord, spotify, youtube music, epic games, obs, notepad, calculator, "
         "task manager, settings. Use this (not the website tool) whenever the user "
         "names an app they have installed; it resolves apps via Start Menu shortcuts."
@@ -128,11 +160,18 @@ def _find_shortcut(app: str):
     examples=["open steam", "launch discord", "open youtube music", "open task manager"],
 )
 def open_application(args: dict) -> str:
-    app = (args.get("app") or "").strip().lower()
+    app = canonical_app(args.get("app") or "")
     if not app:
         return "No application given."
     if not sys.platform.startswith("win"):
         return "Application launching is only set up for Windows right now."
+
+    # Reuse the existing UI. A failed foreground request must not create duplicates.
+    if not args.get("new_window", False):
+        from nova.skills.windows import activate_existing
+        existing = activate_existing(app)
+        if existing is not None:
+            return existing
 
     entry = _APPS.get(app)
 
@@ -147,6 +186,10 @@ def open_application(args: dict) -> str:
     # 2) Known executable resolvable on PATH — launch with NO shell.
     exe = entry[1] if entry else app
     path = shutil.which(exe)
+    if not path and entry and entry[0] == "exe":
+        candidate = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", exe)
+        if os.path.isfile(candidate):
+            path = candidate
     if path:
         try:
             subprocess.Popen([path])

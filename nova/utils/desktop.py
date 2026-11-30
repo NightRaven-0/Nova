@@ -28,14 +28,18 @@ def window_info(hwnd=None):
     user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     try:
         process = psutil.Process(pid.value)
-        name, executable = process.name(), process.exe()
+        name = process.name()
     except (psutil.Error, OSError):
-        name, executable = "", ""
+        name = ""
+    try:
+        executable = psutil.Process(pid.value).exe()
+    except (psutil.Error, OSError):
+        executable = ""  # querying an elevated app's executable must not erase its name
     return {"hwnd": int(hwnd), "pid": pid.value, "title": title.value,
             "process": name, "executable": executable}
 
 
-def open_windows():
+def open_windows(include_utilities=False):
     if sys.platform != "win32":
         return []
     user = ctypes.windll.user32
@@ -47,10 +51,10 @@ def open_windows():
     def collect(hwnd, _):
         if user.IsWindowVisible(hwnd):
             info = window_info(hwnd)
-            if info.get("title") and info.get("process", "").lower() not in {
+            if info.get("title") and (include_utilities or info.get("process", "").lower() not in {
                 "explorer.exe", "applicationframehost.exe", "textinputhost.exe",
                 "searchhost.exe", "shellexperiencehost.exe", "python.exe", "pythonw.exe",
-            }:
+            }):
                 windows.append(info)
         return True
 
