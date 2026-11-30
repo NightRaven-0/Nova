@@ -159,6 +159,8 @@ class ProactiveMonitor:
         self._companion_last = time.monotonic()
         self._companion_nudged = None
         self.busy = threading.Event()
+        from utils.afk_replies import AfkReplyMonitor
+        self._afk_replies = AfkReplyMonitor()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -183,11 +185,16 @@ class ProactiveMonitor:
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
-            for check in (self._check_reminders, self._check_activity, self._check_resources, self._check_companion):
+            from utils import afk
+            for check in (afk.poll, self._check_afk_replies, self._check_reminders, self._check_activity, self._check_resources, self._check_companion):
                 try:
                     check()
                 except Exception:
                     pass
+
+    def _check_afk_replies(self):
+        if not self.busy.is_set():
+            self._afk_replies.check()
 
     def _check_companion(self):
         from config import COMPANION_INTERVAL_S

@@ -92,7 +92,7 @@ WAKE_DEBUG = _env_flag("WAKE_DEBUG")  # prints live custom-model scores while sl
 USE_BARGE_IN = str(os.getenv("USE_BARGE_IN", "1")) == "1"
 # Energy (normalized RMS) the mic must exceed to count as the user talking over
 # Nova. Kept high to resist the speakers' echo; lower it if using headphones.
-BARGE_RMS_THRESHOLD = float(os.getenv("BARGE_RMS_THRESHOLD", "0.06"))
+BARGE_RMS_THRESHOLD = float(os.getenv("BARGE_RMS_THRESHOLD", "0.015"))
 # Once awake (after the wake word), Nova stays in conversation and keeps listening
 # WITHOUT needing the wake word again. After this many seconds of silence she goes
 # back to sleep (waits for the wake word). Also the idle trigger for AFK status.
@@ -160,11 +160,15 @@ STARTUP_APPS = [s.strip() for s in os.getenv("STARTUP_APPS", "brave,discord,stea
 USE_SCREEN_CONTEXT = _env_flag("USE_SCREEN_CONTEXT", "1")
 COMPANION_NUDGES = _env_flag("COMPANION_NUDGES", "1")
 COMPANION_INTERVAL_S = float(os.getenv("COMPANION_INTERVAL_S", "600"))
-BARGE_RMS_THRESHOLD = float(os.getenv("BARGE_RMS_THRESHOLD", "0.015"))
 BARGE_MIN_MS = int(os.getenv("BARGE_MIN_MS", "160"))
 BARGE_USE_VAD = _env_flag("BARGE_USE_VAD", "1")
 UTTERANCE_SILENCE_MS = int(os.getenv("UTTERANCE_SILENCE_MS", "450"))
 WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "1"))
+AFK_AFTER_S = float(os.getenv("AFK_AFTER_S", "300"))
+AFK_REPLY_CONTACTS = {s.strip().casefold() for s in os.getenv("AFK_REPLY_CONTACTS", "").split(",") if s.strip()}
+AFK_SELF_NAME = os.getenv("AFK_SELF_NAME", "").strip()
+AFK_REPLY_TEXT = os.getenv("AFK_REPLY_TEXT", "Nova here, their local assistant. They're away from the keyboard and will reply when they're back.")
+AFK_REPLY_COOLDOWN_S = float(os.getenv("AFK_REPLY_COOLDOWN_S", "900"))
 
 # ---------------------------------------------------------------------------
 # Derived / legacy flags (kept for backward compatibility)

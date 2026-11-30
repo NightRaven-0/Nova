@@ -34,6 +34,7 @@ def set_assistant_mode(args: dict) -> str:
     if mode in {"done gaming", "stop gaming", "gaming over"}:
         return leave_gaming()
     if mode in {"automatic", "auto"}:
+        model_ladder._state["enabled"] = True
         model_ladder.unpin()
         tag = model_ladder.apply(
             force=True, on_switch=lambda old, new: print_status(f"brain: {old} -> {new} (automatic)")

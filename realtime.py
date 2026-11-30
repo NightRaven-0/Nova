@@ -121,7 +121,7 @@ def run_realtime() -> None:
             # off), so start reloading it now, while you're still talking.
             _fit_model(force=True)
             warm_up_model()
-            afk.on_active()  # user is back — clear any AFK status
+            afk.note_voice_activity()
             speak("Yes?")
 
         _say_proactive()  # deliver any pending nudges before we start listening
@@ -149,6 +149,8 @@ def run_realtime() -> None:
         user_input = phase1.process(result).cleaned_text
         if not user_input:
             continue
+
+        afk.note_voice_activity()
 
         print_you(user_input)
 

@@ -146,10 +146,12 @@ def run(sentences, on_sentence=None, on_interrupt=None, barge_in=True):
                 print(f"[speaker] reply failed: {exc}")
         finally:
             close = getattr(iterator, "close", None)
-            if close:
-                close()
-            producer_done.set()
-            audio.put(("done", None))
+            try:
+                if close:
+                    close()
+            finally:
+                producer_done.set()
+                audio.put(("done", None))
 
     def callback(output, frames, timing, status):
         if audio.stop.is_set():

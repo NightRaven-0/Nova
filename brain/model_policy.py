@@ -100,6 +100,9 @@ def _watch_game(generation):
         seen = seen or active
         absent = 0 if active else absent + 1
         if seen and absent >= 3:
+            from brain.gpt_llm import _brain
+            if _brain is not None and _brain._lock.locked():
+                continue  # don't unload a model in the middle of its reply
             with _lock:
                 if generation != _generation:
                     return

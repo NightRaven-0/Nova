@@ -27,6 +27,9 @@ def _simple_loop():
         if not user_input:
             continue
 
+        from utils.afk import note_voice_activity
+        note_voice_activity()
+
         print_you(user_input)
 
         if is_exit_command(user_input):

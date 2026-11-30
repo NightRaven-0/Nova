@@ -30,7 +30,12 @@ def switch_model(args: dict) -> str:
     from brain.gpt_llm import resolve_model_name
     from utils.cli import print_status
 
-    if model.lower() in ("auto", "automatic", "ladder", "whatever fits", "default"):
+    if model.lower() == "default":
+        from brain.model_policy import switch
+        from config import EVERYDAY_MODEL
+        return switch(EVERYDAY_MODEL)
+    if model.lower() in ("auto", "automatic", "ladder", "whatever fits"):
+        model_ladder._state["enabled"] = True
         model_ladder.unpin()
         tag = model_ladder.apply(
             force=True, on_switch=lambda old, new: print_status(f"brain: {old} -> {new} (automatic)")

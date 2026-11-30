@@ -126,7 +126,7 @@ def choose() -> Optional[str]:
     current = _state["current"]
     for tag, need in rungs:
         # Stepping UP needs extra headroom so a borderline reading can't flap.
-        going_up = current is not None and tag != current and \
+        going_up = current in [t for t, _ in rungs] and tag != current and \
             [t for t, _ in rungs].index(tag) < [t for t, _ in rungs].index(current)
         if available >= need + (_UP_MARGIN_GB if going_up else 0.0):
             return tag
@@ -153,7 +153,7 @@ def unpin() -> None:
 def apply(force: bool = False, on_switch=None, warm: bool = True) -> Optional[str]:
     """Switch to the best-fitting model if that isn't the one we're on.
     Returns the tag now in use, or None if the ladder is off/not applicable."""
-    if not (USE_MODEL_LADDER and LLM_BACKEND == "ollama") or _state["pinned"]:
+    if not (_state.get("enabled", USE_MODEL_LADDER) and LLM_BACKEND == "ollama") or _state["pinned"]:
         return None
     now = time.time()
     if not force and now - _state["last_check"] < MODEL_LADDER_CHECK_S:

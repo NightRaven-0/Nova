@@ -22,6 +22,65 @@ import time
 _rpc = None
 _rpc_tried = False
 _afk_active = False
+_last_voice = 0.0
+_last_input_tick = None
+_last_physical = time.monotonic()
+_synthetic_tick = None
+
+
+def _input_clock():
+    """Windows idle time counts keyboard/mouse activity, independent of voice sleep."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return None
+    elapsed = (ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF
+    return info.dwTime, elapsed / 1000.0
+
+
+def idle_seconds():
+    global _last_input_tick, _last_physical
+    clock = _input_clock()
+    if clock is None:
+        return 0.0  # no reliable activity signal: automatic replies stay disabled
+    tick, idle = clock
+    now = time.monotonic()
+    if tick != _last_input_tick:
+        _last_input_tick = tick
+        if tick != _synthetic_tick:
+            _last_physical = now - idle
+    return max(0.0, now - max(_last_physical, _last_voice))
+
+
+def note_synthetic_input():
+    """Nova's own typing must not count as the user returning from AFK."""
+    global _synthetic_tick, _last_input_tick
+    clock = _input_clock()
+    if clock:
+        _synthetic_tick = _last_input_tick = clock[0]
+
+
+def note_voice_activity():
+    global _last_voice
+    _last_voice = time.monotonic()
+    on_active()
+
+
+def is_afk():
+    from config import AFK_AFTER_S
+    return idle_seconds() >= AFK_AFTER_S
+
+
+def poll():
+    if is_afk():
+        on_idle()
+    else:
+        on_active()
 
 # Windows we don't consider "away" for — i.e. the user is watching/consuming, not gone.
 _WATCHING_HINTS = ("youtube", "netflix", "twitch", "prime video", "hotstar",
@@ -72,7 +131,7 @@ def _get_rpc():
 def on_idle() -> None:
     """User went idle — show an AFK presence, unless they're watching something."""
     global _afk_active
-    if _afk_active or _watching_something():
+    if _afk_active or not is_afk() or _watching_something():
         return
     rpc = _get_rpc()
     if rpc is None:

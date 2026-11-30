@@ -63,3 +63,30 @@ def send_pending():
         return "I couldn't verify the draft in the same message box. I left it unsent for you to review."
     _press_enter_windows()
     return "Pressed Send in Discord."
+
+
+def send_afk_reply(text, window, message_id, read_message):
+    """Unattended delivery is available ONLY while truly AFK; no LLM may call it."""
+    from utils import afk
+    if not afk.is_afk() or not _same_window(window, window_info()):
+        return "User returned or conversation changed; AFK reply cancelled."
+    latest = read_message(window)
+    if not latest or latest["id"] != message_id:
+        return "The incoming message changed; AFK reply cancelled."
+    editor = focused_editor()
+    if not editor or editor.get("value", "").strip():
+        return "No verified empty Discord message box; AFK reply not typed."
+    if not afk.is_afk() or not _same_window(window, window_info()):
+        return "User returned; AFK reply cancelled."
+    from skills.typing import _send_text_windows, _press_enter_windows
+    text = " ".join(text.splitlines())[:1900]
+    count = _send_text_windows(text)
+    afk.note_synthetic_input()
+    after = focused_editor()
+    if (count != len(text.encode("utf-16-le")) // 2 or not afk.is_afk()
+            or not _same_window(window, window_info()) or not after
+            or after["id"] != editor["id"] or after["value"].strip() != text):
+        return "AFK draft left unsent because activity or message-box verification changed."
+    _press_enter_windows()
+    afk.note_synthetic_input()
+    return "AFK reply sent."
