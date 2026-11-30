@@ -176,6 +176,8 @@ _TIME = (
 )
 
 _RULES: List[Tuple[str, Callable]] = [
+    (r"(?:change|set|switch) (?:the |my )?(?:light|lights|lighting|rgb)(?: mode)? to (?P<light>white|aorus|lights off|off)|(?P<off>lights off)",
+     lambda m, raw: (_say("set_light_mode", {"mode": m.group("light") or "lights off"}), False)),
     # Modes are local control-plane commands, never dependent on an LLM tool call.
     (r"(?P<mode>work|heavy|smart|everyday|normal|experimental|fast|gaming|automatic|auto|default)(?: mode)?", _set_mode),
     (r"(?P<mode>done gaming|stop gaming|gaming over)|(?:exit|leave|stop) (?P<unused>gaming mode)",

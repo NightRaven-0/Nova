@@ -24,6 +24,7 @@ class SessionJournal:
         self.previous = None
         self._flush = lambda: None
         self._handler = None
+        self._shutdown_listener = None
         self.offer_until = 0.0
 
     @staticmethod
@@ -127,6 +128,8 @@ class SessionJournal:
             self.state.update(clean_exit=clean, ended=time.time(), end_reason=reason)
             atomic_json(self.path, self.state)
         self.event("closed", clean=clean, reason=reason)
+        if self._shutdown_listener:
+            self._shutdown_listener.stop()
 
     def _on_exit(self):
         # main() owns clean exits. An unexpected atexit preserves the dirty marker.
@@ -145,6 +148,9 @@ class SessionJournal:
 
         self._handler = handler  # keep the native callback alive
         ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True)
+        from utils.windows_shutdown import ShutdownListener
+        self._shutdown_listener = ShutdownListener(lambda: self.close(clean=True, reason="Windows shutdown"))
+        self._shutdown_listener.start()
 
 
 _journal = None

@@ -201,7 +201,8 @@ class ProactiveMonitor:
         from skills.screen import companion_enabled, observe_screen
         from utils.desktop import window_info
         from brain.model_policy import gaming_active
-        if self.busy.is_set() or gaming_active() or not companion_enabled():
+        from utils.afk import is_afk
+        if self.busy.is_set() or gaming_active() or is_afk() or not companion_enabled():
             return
         info = window_info()
         title = info.get("title")

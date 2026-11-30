@@ -10,7 +10,7 @@ def read_discord_message(window):
     """Require stable message/author IDs; never infer incoming messages from generic UI text."""
     if window.get("process", "").lower() not in {"discord.exe", "discordcanary.exe", "discordptb.exe"}:
         return None
-    script = """
+    script = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient
 $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)

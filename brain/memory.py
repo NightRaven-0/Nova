@@ -23,8 +23,8 @@ class ConversationMemory:
     ):
         self.path = Path(path)
         self.system_prompt = system_prompt
-        self.max_turns = max_turns
-        self.summarize_after = summarize_after
+        self.max_turns = max(2, max_turns)
+        self.summarize_after = max(self.max_turns, summarize_after)
         self.summarize_fn = summarize_fn
 
         self.summary: str = ""
@@ -76,15 +76,10 @@ class ConversationMemory:
     # ---- read for the LLM --------------------------------------------------
     def build_messages(self) -> List[Dict[str, str]]:
         """System prompt + rolling summary + recent turns, ready for the API."""
-        msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt}]
-        if self.summary:
-            msgs.append(
-                {
-                    "role": "system",
-                    "content": f"Summary of earlier conversation:\n{self.summary}",
-                }
-            )
         with self._lock:
+            msgs = [{"role": "system", "content": self.system_prompt}]
+            if self.summary:
+                msgs.append({"role": "system", "content": f"Summary of earlier conversation:\n{self.summary}"})
             msgs.extend(dict(item) for item in self.messages)
         return msgs
 
@@ -94,10 +89,9 @@ class ConversationMemory:
         the running summary and keep only the most recent max_turns verbatim."""
         if self.summarize_fn is None:
             return
-        if len(self.messages) <= self.summarize_after:
-            return
-
         with self._lock:
+            if len(self.messages) <= self.summarize_after:
+                return
             cut = len(self.messages) - self.max_turns
             while cut > 0 and self.messages[cut]["role"] != "user":
                 cut -= 1
@@ -107,9 +101,9 @@ class ConversationMemory:
             original_summary = self.summary
 
         to_summarize: List[Dict[str, str]] = []
-        if self.summary:
+        if original_summary:
             to_summarize.append(
-                {"role": "system", "content": f"Existing summary:\n{self.summary}"}
+                {"role": "system", "content": f"Existing summary:\n{original_summary}"}
             )
         to_summarize.extend(older)
 

@@ -6,8 +6,8 @@ from skills.registry import skill
 @skill(
     name="switch_model",
     description=(
-        "Switch which local LLM powers Nova's replies: 'fast' / 'small' (qwen3:4b, quicker) "
-        "or 'big' / 'qwen' (qwen3:8b, smarter). Use when the user asks to change the "
+        "Switch Nova's model on request: fast/everyday (8B), smart/medium (14B), "
+        "heavy/big (configured heavy model), or experimental (2B). Use when the user asks to change the "
         "model, brain, or AI."
     ),
     parameters={
