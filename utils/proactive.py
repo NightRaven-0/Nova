@@ -154,6 +154,11 @@ class ProactiveMonitor:
         self._app_nudged = False
         self._ram_high_since = None
         self._ram_nudged = False
+        self._companion_title = None
+        self._companion_changed = time.monotonic()
+        self._companion_last = time.monotonic()
+        self._companion_nudged = None
+        self.busy = threading.Event()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -178,11 +183,35 @@ class ProactiveMonitor:
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
-            for check in (self._check_reminders, self._check_activity, self._check_resources):
+            for check in (self._check_reminders, self._check_activity, self._check_resources, self._check_companion):
                 try:
                     check()
                 except Exception:
                     pass
+
+    def _check_companion(self):
+        from config import COMPANION_INTERVAL_S
+        from skills.screen import companion_enabled, observe_screen
+        from utils.desktop import window_info
+        from brain.model_policy import gaming_active
+        if self.busy.is_set() or gaming_active() or not companion_enabled():
+            return
+        info = window_info()
+        title = info.get("title")
+        now = time.monotonic()
+        if title != self._companion_title:
+            self._companion_title, self._companion_changed = title, now
+            return
+        if (not title or title == self._companion_nudged or now - self._companion_changed < 45
+                or now - self._companion_last < COMPANION_INTERVAL_S):
+            return
+        self._companion_last, self._companion_nudged = now, title
+        observation = json.loads(observe_screen({"question":
+            "Offer one short, friendly observation about the visible activity, or a useful offer of help. "
+            "Do not read private messages aloud, issue instructions, or claim to do anything."}))
+        description = observation.get("visual_description", "").strip()
+        if description and not self.busy.is_set() and not self._stop.is_set():
+            self._emit(description)
 
     def _check_reminders(self) -> None:
         for r in _pop_due(time.time()):

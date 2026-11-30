@@ -128,6 +128,23 @@ def _confirm_power(m, _raw) -> Reply:
     return confirm_power_action(m.group("action")), False
 
 
+def _has_recovery():
+    from utils.session import get_session
+    return bool(get_session() and get_session().previous)
+
+
+def _dismiss_recovery():
+    from utils.session import get_session
+    if get_session():
+        get_session().discard_recovery()
+    return "Okay, I won't reopen the previous apps."
+
+
+def _companion_mode(kind):
+    from skills.screen import set_companion
+    return set_companion(kind == "companion")
+
+
 def _open(m, _raw) -> Optional[Reply]:
     from skills.apps import _APPS, _find_shortcut
     from skills.web import _WEBSITES
@@ -229,6 +246,15 @@ def route_command(text: str) -> Optional[Reply]:
     t = _normalize(text)
     if not t:
         return None
+    from utils.session import get_session
+    import time
+    session = get_session()
+    if session and session.offer_until:
+        accepting = time.monotonic() <= session.offer_until and t in {"yes", "yes please", "sure", "resume", "okay"}
+        session.offer_until = 0
+        if accepting:
+            from skills.apps import resume_session
+            return resume_session(), False
     for pattern, handler in _COMPILED:
         m = pattern.fullmatch(t)
         if m:

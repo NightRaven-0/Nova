@@ -31,8 +31,9 @@ def _send_text_windows(text: str) -> int:
         _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
     events = []
-    for ch in text.replace("\r\n", "\n"):
-        code = 0x0D if ch == "\n" else ord(ch)  # Enter for newlines
+    encoded = text.replace("\r\n", "\n").encode("utf-16-le")
+    for index in range(0, len(encoded), 2):
+        code = int.from_bytes(encoded[index:index + 2], "little")
         for flags in (KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP):
             inp = INPUT(type=INPUT_KEYBOARD)
             inp.ki = KEYBDINPUT(0, code, flags, 0, 0)
@@ -41,6 +42,12 @@ def _send_text_windows(text: str) -> int:
     arr = (INPUT * len(events))(*events)
     sent = ctypes.windll.user32.SendInput(len(events), arr, ctypes.sizeof(INPUT))
     return sent // 2  # key-down/up pairs -> characters
+
+
+def _press_enter_windows():
+    import ctypes
+    ctypes.windll.user32.keybd_event(0x0D, 0, 0, 0)
+    ctypes.windll.user32.keybd_event(0x0D, 0, 2, 0)
 
 
 @skill(
@@ -59,6 +66,9 @@ def _send_text_windows(text: str) -> int:
     examples=["type hello, running 10 minutes late", "dictate: see you tomorrow"],
 )
 def type_text(args: dict) -> str:
+    from utils.desktop import window_info
+    if window_info().get("process", "").lower().startswith("discord"):
+        return "For Discord replies, use draft_message and wait for the user's send command."
     text = args.get("text") or ""
     if not text:
         return "There was nothing to type."

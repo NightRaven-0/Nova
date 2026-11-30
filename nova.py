@@ -13,6 +13,10 @@ def _simple_loop():
     """Plain listen -> reply -> speak loop (no wake word, no barge-in)."""
     print_banner()
     phase1_processor = build_phase1_processor()
+    from utils.session import get_session
+    offer = get_session().recovery_offer() if get_session() else ""
+    if offer:
+        speak(offer)
 
     while True:
         raw_text = listen_and_transcribe()
@@ -37,7 +41,7 @@ def _simple_loop():
         line.end()
 
 
-def main():
+def _run():
     # Tidy up Nova's own old logs (>7 days) so activity logs never pile up.
     from utils.logs import purge_old_logs
     deleted, freed = purge_old_logs(retention_days=7)
@@ -63,6 +67,30 @@ def main():
         run_realtime()
     else:
         _simple_loop()
+
+
+def main():
+    import signal
+    from brain.gpt_llm import flush_memory, cancel_reply
+    from utils.session import start_session
+    session = start_session(flush_memory)
+    clean = False
+    reason = "unexpected error"
+
+    def terminate(_signal, _frame):
+        session.close(clean=True, reason="termination signal")
+        raise SystemExit(0)
+
+    old_term = signal.signal(signal.SIGTERM, terminate)
+    try:
+        _run()
+        clean, reason = True, "normal exit"
+    except KeyboardInterrupt:
+        clean, reason = True, "keyboard interrupt"
+    finally:
+        cancel_reply()
+        session.close(clean=clean, reason=reason)
+        signal.signal(signal.SIGTERM, old_term)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,11 @@ _previous = None
 _generation = 0
 
 
+def gaming_active():
+    with _lock:
+        return _previous is not None
+
+
 def game_running():
     import psutil
     if GAME_PROCESS_NAMES:

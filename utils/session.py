@@ -24,6 +24,7 @@ class SessionJournal:
         self.previous = None
         self._flush = lambda: None
         self._handler = None
+        self.offer_until = 0.0
 
     @staticmethod
     def _snapshot():
@@ -86,6 +87,7 @@ class SessionJournal:
         if not self.previous:
             return ""
         apps = self.recovery_apps()
+        self.offer_until = time.monotonic() + 60
         names = ", ".join(apps[:6]) or "your previous session"
         return (f"Last time I didn't get a clean exit checkpoint. Want to resume where you left off? "
                 f"I saved {names}. Say resume my session, or discard recovery.")
@@ -109,6 +111,10 @@ class SessionJournal:
     def close(self, clean=True, reason="exit"):
         if self._stop.is_set():
             return
+        try:
+            self.checkpoint()
+        except Exception:
+            pass
         self._stop.set()
         try:
             self._flush()  # durable memory first; only then mark this session clean

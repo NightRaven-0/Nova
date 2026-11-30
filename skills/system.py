@@ -26,6 +26,12 @@ def confirm_power_action(action: str) -> str:
     _PENDING_POWER_ACTION = None
     if not pending or pending[0] != action or time.monotonic() > pending[1]:
         return "There is no active power request to confirm."
+    from brain.gpt_llm import flush_memory
+    from utils.session import get_session
+    flush_memory()
+    if get_session():
+        get_session().checkpoint()
+        get_session().event("power_requested", action=action)
     if action == "sleep":
         import ctypes
         ctypes.WinDLL("powrprof.dll").SetSuspendState(False, True, False)

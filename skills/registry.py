@@ -69,6 +69,12 @@ def dispatch(name: str, arguments: Any) -> str:
     if s is None:
         return f"Unknown skill: {name}"
     try:
-        return s.func(arguments)
+        result = s.func(arguments)
+        from utils.session import get_session
+        journal = get_session()
+        if journal:
+            journal.event("skill", name=name,
+                          **({"app": arguments.get("app")} if name == "open_application" else {}))
+        return result
     except Exception as e:
         return f"Skill {name} failed: {e}"

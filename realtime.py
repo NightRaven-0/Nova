@@ -71,6 +71,13 @@ def run_realtime() -> None:
         )
         monitor.start()
 
+    from utils.session import get_session
+    session = get_session()
+    offer = session.recovery_offer() if session else ""
+    if offer:
+        print_nova(offer)
+        speak(offer)
+
     # Once-a-day greeting on the first launch of the day.
     from config import GREET_ON_FIRST_LAUNCH
     if GREET_ON_FIRST_LAUNCH:
@@ -134,7 +141,6 @@ def run_realtime() -> None:
             if detector:
                 print_status("quiet for a while — dozing off")
                 awake = False
-                model_ladder.unpin()
                 _fit_model(force=True, warm=False)  # give the GPU back
                 afk.on_idle()  # mark AFK (skips if you're watching a video)
             # no detector: just loop — _say_proactive() at the top delivers nudges
@@ -156,16 +162,21 @@ def run_realtime() -> None:
             speak("Going to sleep. Call me when you need me.")
             print_status("going to sleep")
             awake = False
-            model_ladder.unpin()
             _fit_model(force=True, warm=False)
             continue
 
         # Stream the reply: each sentence is spoken (and printed) as soon as the
         # brain finishes it. Talking over her stops the voice and the generation.
         line = NovaLine()
-        interrupted = speak_stream(
-            ask_gpt_stream(user_input), on_sentence=line, on_interrupt=cancel_reply
-        )
+        if monitor:
+            monitor.busy.set()
+        try:
+            interrupted = speak_stream(
+                ask_gpt_stream(user_input), on_sentence=line, on_interrupt=cancel_reply
+            )
+        finally:
+            if monitor:
+                monitor.busy.clear()
         line.end()
         if interrupted:
             print_status("interrupted — go ahead")
