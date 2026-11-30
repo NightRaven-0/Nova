@@ -160,7 +160,19 @@ _TIME = (
 
 _RULES: List[Tuple[str, Callable]] = [
     # Modes are local control-plane commands, never dependent on an LLM tool call.
-    (r"(?P<mode>work|gaming|automatic|auto|default)(?: mode)?", _set_mode),
+    (r"(?P<mode>work|heavy|smart|everyday|normal|experimental|fast|gaming|automatic|auto|default)(?: mode)?", _set_mode),
+    (r"(?P<mode>done gaming|stop gaming|gaming over)|(?:exit|leave|stop) (?P<unused>gaming mode)",
+     lambda m, raw: (_say("set_assistant_mode", {"mode": "done gaming"}), False)),
+    (r"(?:launch|open|start) (?:my )?(?:startup|usual|daily) apps", _skill("launch_startup_apps")),
+    (r"(?:resume|restore) (?:my |the )?(?:session|previous session|last session)|resume where i left off",
+     lambda m, raw: (__import__("skills.apps", fromlist=["resume_session"]).resume_session(), False)),
+    (r"(?:discard|dismiss|forget) (?:the )?recovery|(?:no|no thanks|not now)",
+     lambda m, raw: (_dismiss_recovery(), False) if _has_recovery() else None),
+    (r"(?:send|confirm send)(?: it| the reply| the message)?",
+     lambda m, raw: (__import__("skills.messages", fromlist=["send_pending"]).send_pending(), True)),
+    (r"(?:cancel|discard) (?:the )?(?:reply|message|draft)",
+     lambda m, raw: (__import__("skills.messages", fromlist=["discard_pending"]).discard_pending(), False)),
+    (r"(?P<kind>companion|quiet) mode", lambda m, raw: (_companion_mode(m.group("kind")), False)),
     # Model switching is control-plane work: do it directly so it works even
     # when the current model cannot call tools (for example Gemma).
     (r"(?:switch to|use|change to) (?P<model>.+?)(?: model| brain)?", _switch_model),

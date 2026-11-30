@@ -33,6 +33,53 @@ _APPS = {
     "terminal": ("exe", "wt.exe"),
 }
 
+_PROCESS_APPS = {"brave.exe": "brave", "discord.exe": "discord", "steam.exe": "steam",
+                 "code.exe": "visual studio code", "chrome.exe": "chrome", "msedge.exe": "edge",
+                 "firefox.exe": "firefox", "spotify.exe": "spotify", "notepad.exe": "notepad",
+                 "obs64.exe": "obs studio", "vlc.exe": "vlc", "telegram.exe": "telegram"}
+
+
+def app_for_process(process):
+    name = process.lower()
+    if name in _PROCESS_APPS:
+        return _PROCESS_APPS[name]
+    stem = os.path.splitext(name)[0]
+    return stem if stem and _find_shortcut(stem) else None
+
+
+def is_running(app):
+    import psutil
+    names = {process for process, alias in _PROCESS_APPS.items() if alias == app.lower()}
+    names.add(app.lower() + ".exe")
+    return any((p.info["name"] or "").lower() in names for p in psutil.process_iter(["name"]))
+
+
+def launch_apps(apps):
+    return " ".join(f"{app} is already running." if is_running(app)
+                    else open_application({"app": app}) for app in dict.fromkeys(apps))
+
+
+@skill(name="launch_startup_apps", description="Launch the user's saved startup apps: Brave, Discord, Steam (configurable).",
+       examples=["launch my startup apps", "open my usual apps"])
+def launch_startup_apps(_args):
+    from config import STARTUP_APPS
+    return launch_apps(STARTUP_APPS)
+
+
+def resume_session():
+    from utils.session import get_session
+    session = get_session()
+    if not session or not session.previous:
+        return "There's no saved recovery session to resume."
+    apps = session.recovery_apps()
+    if not apps:
+        return "The last session has no apps I can safely resolve to installed applications."
+    reply = launch_apps(apps)
+    # Keep failed apps available for a retry.
+    if "Couldn't" not in reply and "couldn't" not in reply:
+        session.discard_recovery()
+    return reply
+
 
 def _start_menu_dirs():
     dirs = []

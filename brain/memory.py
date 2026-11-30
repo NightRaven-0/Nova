@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from utils.state import atomic_json
 from pathlib import Path
 from typing import Callable, List, Dict, Optional
 
@@ -26,6 +28,7 @@ class ConversationMemory:
         self.summarize_fn = summarize_fn
 
         self.summary: str = ""
+        self._lock = threading.RLock()
         self.messages: List[Dict[str, str]] = []  # {"role": "user"|"assistant", "content": ...}
         self._load()
 
@@ -41,23 +44,34 @@ class ConversationMemory:
             print(f"[memory] could not load {self.path}: {e}")
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"summary": self.summary, "messages": self.messages}
-        self.path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        with self._lock:
+            atomic_json(self.path, {"summary": self.summary, "messages": self.messages})
 
     # ---- mutation ----------------------------------------------------------
-    def add_user(self, text: str) -> None:
-        self.messages.append({"role": "user", "content": text})
+    def add_user(self, text: str):
+        with self._lock:
+            message = {"role": "user", "content": text}
+            self.messages.append(message)
+            self.save()
+            return message
 
-    def add_assistant(self, text: str) -> None:
-        self.messages.append({"role": "assistant", "content": text})
+    def add_assistant(self, text: str, after=None) -> None:
+        with self._lock:
+            message = {"role": "assistant", "content": text}
+            if after is None:
+                self.messages.append(message)
+            else:
+                index = next((i for i, item in enumerate(self.messages) if item is after), None)
+                if index is None:
+                    return
+                self.messages.insert(index + 1, message)
+            self.save()
 
     def reset(self) -> None:
-        self.summary = ""
-        self.messages = []
-        self.save()
+        with self._lock:
+            self.summary = ""
+            self.messages = []
+            self.save()
 
     # ---- read for the LLM --------------------------------------------------
     def build_messages(self) -> List[Dict[str, str]]:
@@ -70,7 +84,8 @@ class ConversationMemory:
                     "content": f"Summary of earlier conversation:\n{self.summary}",
                 }
             )
-        msgs.extend(self.messages)
+        with self._lock:
+            msgs.extend(dict(item) for item in self.messages)
         return msgs
 
     # ---- compaction --------------------------------------------------------
@@ -82,8 +97,14 @@ class ConversationMemory:
         if len(self.messages) <= self.summarize_after:
             return
 
-        keep = self.messages[-self.max_turns:]
-        older = self.messages[: -self.max_turns]
+        with self._lock:
+            cut = len(self.messages) - self.max_turns
+            while cut > 0 and self.messages[cut]["role"] != "user":
+                cut -= 1
+            if not cut:
+                return
+            older = [dict(item) for item in self.messages[:cut]]
+            original_summary = self.summary
 
         to_summarize: List[Dict[str, str]] = []
         if self.summary:
@@ -93,7 +114,12 @@ class ConversationMemory:
         to_summarize.extend(older)
 
         try:
-            self.summary = self.summarize_fn(to_summarize)
-            self.messages = keep
+            summary = self.summarize_fn(to_summarize)
+            with self._lock:
+                if self.summary != original_summary or self.messages[:cut] != older:
+                    return
+                self.summary = summary
+                self.messages = self.messages[cut:]
+                self.save()
         except Exception as e:
             print(f"[memory] summarize failed, keeping full history: {e}")
