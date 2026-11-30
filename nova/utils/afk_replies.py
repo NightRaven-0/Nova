@@ -1,5 +1,6 @@
 """AFK-only replies to new, identifiable messages in an allowed open Discord chat."""
 import json
+import re
 import time
 from nova.config import AFK_REPLY_CONTACTS, AFK_SELF_NAME, AFK_REPLY_TEXT, AFK_REPLY_COOLDOWN_S
 from nova.utils import afk
@@ -60,7 +61,7 @@ class AfkReplyMonitor:
             return
         title = current.get("title", "").casefold()
         if "current conversation only" not in AFK_REPLY_CONTACTS and not any(
-                name in title for name in AFK_REPLY_CONTACTS):
+                re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", title) for name in AFK_REPLY_CONTACTS):
             self.status = "AFK; this conversation is outside the reply allowlist."
             return
         identity = (current.get("hwnd"), current.get("title"))

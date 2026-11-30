@@ -6,6 +6,19 @@ your PC (open apps, message people, read email), and gets better the more you us
 
 Status legend:  ✅ done   🔨 in progress   ⬜ planned
 
+## Companion update — 2026-11-30
+
+- Explicit 8B everyday, 14B smart, configured heavy, and temporary 4B gaming modes.
+- Atomic conversation checkpoints, periodic open-app snapshots, unclean-exit recovery offer.
+- Abortable Piper playback with queued-audio cancellation and interruption audio handoff.
+- Local foreground/accessibility context and optional vision; occasional companion observations.
+- AFK reply eligibility uses keyboard/mouse/voice inactivity independently of voice sleep.
+  Contact/display-name configuration and identifiable Discord accessibility controls are required.
+- Startup-app routine and GCC white/aorus/off preset adapter. Live GCC UI and spoken
+  interruption verification remain hardware checks; regression tests cover routing/state changes.
+- Code is packaged under `nova/`; developer scripts live under `scripts/models`, `scripts/audio`,
+  `scripts/automation`, and `scripts/wakeword`.
+
 ---
 
 ## Phase 0 — Foundation ✅ (done 2026-06-14)

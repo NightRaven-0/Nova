@@ -73,8 +73,11 @@ def dispatch(name: str, arguments: Any) -> str:
         from nova.utils.session import get_session
         journal = get_session()
         if journal:
-            journal.event("skill", name=name,
-                          **({"app": arguments.get("app")} if name == "open_application" else {}))
+            try:
+                journal.event("skill", name=name,
+                              **({"app": arguments.get("app")} if name == "open_application" else {}))
+            except OSError as exc:
+                print(f"[session] couldn't log the completed skill: {exc}")
         return result
     except Exception as e:
         return f"Skill {name} failed: {e}"

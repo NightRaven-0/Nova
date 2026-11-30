@@ -70,7 +70,7 @@ PIPER_MODEL_PATH = project_path(os.getenv(
 # ---------------------------------------------------------------------------
 # Audio
 # ---------------------------------------------------------------------------
-MIC_INDEX = os.getenv("MIC_INDEX")  # None -> system default mic; run test_mic.py to list devices
+MIC_INDEX = os.getenv("MIC_INDEX")  # None -> system default; scripts/audio/test_mic.py lists devices
 if MIC_INDEX is not None:
     MIC_INDEX = int(MIC_INDEX)
 SAMPLE_RATE = 16000
@@ -128,7 +128,7 @@ THINK_FOR_COMMANDS = str(os.getenv("THINK_FOR_COMMANDS", "1")) == "1"
 FAST_COMMANDS = str(os.getenv("FAST_COMMANDS", "1")) == "1"
 
 # Which models actually need thinking to call tools reliably. Measured with
-# scripts/bench_models.py on 2026-10-04 (24 command attempts each):
+# scripts/models/bench_models.py on 2026-10-04 (24 command attempts each):
 #   qwen3:14b  24/24 without thinking in 0.44s   (24/24 with, 2.28s)  -> no need
 #   qwen3:8b   22/24 without thinking in 0.33s   (24/24 with, 1.50s)  -> worth it
 # So thinking is now opt-in per model instead of for every command.

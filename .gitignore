@@ -13,7 +13,7 @@ venv/
 .pytest_cache/
 
 # --- Model weights & voices (download separately — see readme.md) ---
-models/
+/models/
 *.onnx
 *.pt
 *.gguf

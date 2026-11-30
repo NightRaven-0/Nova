@@ -102,6 +102,7 @@ def download_file(args):
             _url(response.url)
             if response.headers.get_content_type() == "text/html":
                 return "That link returns a web page. Find the actual file link first."
+            expected = response.headers.get("Content-Length")
             while chunk := response.read(256 * 1024):
                 from nova.brain.gpt_llm import _brain
                 if _brain is not None and _brain._cancel.is_set():
@@ -111,6 +112,8 @@ def download_file(args):
                     return "This download exceeds the current 2 GB per-file limit."
                 output.write(chunk)
                 digest.update(chunk)
+            if expected and count != int(expected):
+                return "The file download was incomplete; no completed file was saved."
             output.flush()
             os.fsync(output.fileno())
         # On Windows rename fails if the destination appeared while downloading.

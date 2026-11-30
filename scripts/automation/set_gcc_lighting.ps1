@@ -105,7 +105,7 @@ try {
     if ($null -ne $expand) { $expand.Collapse() }
     Start-Sleep -Milliseconds 300
     # Only invoke an Apply control within the RGB selector's parent panel.
-    $panel = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($profile[0])
+    $panel = $rgbPanels[0]
     $applyButtons = @($panel.FindAll($scope, $all) | Where-Object {
         $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
         $_.Current.Name -ieq 'Apply' -and -not $_.Current.IsOffscreen

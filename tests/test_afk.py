@@ -79,6 +79,11 @@ class AfkReplyTests(unittest.TestCase):
             self.monitor.check()
             read.assert_not_called()
 
+    def test_contact_name_must_not_match_a_longer_name(self):
+        with patch("nova.utils.afk.is_afk", return_value=True), patch("nova.utils.afk_replies.window_info", return_value={**self.window, "title": "Alexandra - Discord"}), patch("nova.utils.afk_replies.read_discord_message") as read:
+            self.monitor.check()
+            read.assert_not_called()
+
     def test_returning_before_delivery_prevents_any_typing(self):
         with patch("nova.utils.afk.is_afk", return_value=False), patch("nova.skills.typing._send_text_windows") as type_text:
             result = messages.send_afk_reply("away", self.window, "2", lambda _: {"id": "2"})
