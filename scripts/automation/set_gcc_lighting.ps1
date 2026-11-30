@@ -13,6 +13,8 @@ $originalHandle = [IntPtr]::Zero
 $wasVisible = $false
 $wasMinimized = $false
 $presented = $false
+$launched = $false
+$uiHandle = [IntPtr]::Zero
 $success = $false
 $message = ''
 
@@ -38,8 +40,9 @@ function Find-GccWindow {
     $processIds = @(Get-Process -Name GCC -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
     if (-not $processIds.Count) { return $null }
     $candidates = @([NovaGccNative]::Windows() | Where-Object {
-        $_.ProcessId -in $processIds -and $_.Title -match 'GIGABYTE|Control\s*Center|GCC' -and $_.Area -gt 10000
-    } | Sort-Object Area -Descending)
+        $_.ProcessId -in $processIds -and $_.Title -match 'GIGABYTE|Control\s*Center|GCC' -and
+        ($_.Area -gt 10000 -or [NovaGccNative]::IsIconic($_.Handle))
+    } | Sort-Object @{Expression={ [NovaGccNative]::IsWindowVisible($_.Handle) }; Descending=$true}, @{Expression='Area'; Descending=$true})
     if (-not $candidates.Count) { return $null }
     return [System.Windows.Automation.AutomationElement]::FromHandle($candidates[0].Handle)
 }
@@ -97,7 +100,13 @@ function Find-RgbProfile($root) {
 }
 
 function Apply-RgbPreset($root) {
-    $profile = Find-RgbProfile $root
+    $profile = $null
+    $readyDeadline = [DateTime]::UtcNow.AddSeconds(4)
+    do {
+        try { $profile = Find-RgbProfile $root } catch { $profileError = $_.Exception.Message }
+        if ($null -eq $profile) { Start-Sleep -Milliseconds 250 }
+    } until ($null -ne $profile -or [DateTime]::UtcNow -ge $readyDeadline)
+    if ($null -eq $profile) { throw $profileError }
     $script:stage = 'select RGB preset'
     $select = $null
     if (-not $profile.Item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$select)) {
@@ -181,6 +190,7 @@ public static class NovaGccNative {
     $window = Find-GccWindow
     if ($null -ne $window) {
         $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+        $uiHandle = $hwnd
         $wasVisible = [NovaGccNative]::IsWindowVisible($hwnd)
         $wasMinimized = [NovaGccNative]::IsIconic($hwnd)
         try {
@@ -196,6 +206,7 @@ public static class NovaGccNative {
             $launcher = Join-Path $GccDirectory 'LaunchGCC.exe'
             if (-not (Test-Path -LiteralPath $launcher)) { throw 'The GCC launcher was not found.' }
             Start-Process -FilePath $launcher -WorkingDirectory $GccDirectory -WindowStyle Hidden | Out-Null
+            $launched = $true
             $deadline = [DateTime]::UtcNow.AddSeconds(12)
             do {
                 Start-Sleep -Milliseconds 300
@@ -203,9 +214,13 @@ public static class NovaGccNative {
             } until ($null -ne $window -or [DateTime]::UtcNow -ge $deadline)
         }
         if ($null -eq $window) { throw 'GCC has no controllable window. Open it once and dismiss any launch prompts.' }
+        $uiHandle = [IntPtr]$window.Current.NativeWindowHandle
         $presented = $true
         $hwnd = [IntPtr]$window.Current.NativeWindowHandle
-        [NovaGccNative]::ShowWindowAsync($hwnd, 9) | Out-Null
+        if (-not $wasVisible -or $wasMinimized) {
+            [NovaGccNative]::ShowWindowAsync($hwnd, 9) | Out-Null
+        }
+        [NovaGccNative]::SetForegroundWindow($hwnd) | Out-Null
         Start-Sleep -Milliseconds 400
         $window = Find-GccWindow
         Apply-RgbPreset $window
@@ -215,8 +230,8 @@ public static class NovaGccNative {
 } catch {
     $message = $_.Exception.Message
 } finally {
-    if ($presented -and $null -ne $window) {
-        $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    if (($presented -or $launched) -and $uiHandle -ne [IntPtr]::Zero) {
+        $hwnd = $uiHandle
         if ($wasMinimized) {
             [NovaGccNative]::ShowWindowAsync($hwnd, 6) | Out-Null
         } elseif (-not $wasVisible) {

@@ -74,8 +74,14 @@ notes in the troubleshooting guide. Nova reports the actual model tag when switc
   `turn off the lights` also execute directly. The latest GCC result and control diagnostics
   are saved in `data/lighting-last-result.json`.
 - **Window controls:** `minimize brave`, `restore steam`, `close discord`, or
-  `minimize this window`. Closing requests normal window closure and preserves save prompts;
+  `maximize task manager` / `minimize this window`. Opening an already-open app brings its
+  window forward instead of launching another copy. Maximize/minimize/restore verify the
+  resulting window state before reporting success. Closing requests normal window closure and preserves save prompts;
   it does not force-kill an app or guarantee that a tray app quits its background process.
+
+GCC lighting first tries its existing window without forcing keyboard focus. If it needs
+visible UI, Nova temporarily shows GCC, selects the preset, and closes the window it opened
+or restores its previous minimized state. An already-visible GCC window stays open.
 - **Existing skills:** apps/sites, media/volume, notes, dictation, reminders, system stats,
   and confirmed PC sleep/shutdown/restart remain available.
 
