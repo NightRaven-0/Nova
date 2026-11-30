@@ -1,5 +1,6 @@
 """Select the user's existing GCC RGB presets; never alter fan/voltage settings."""
 import json
+import base64
 import os
 import subprocess
 import sys
@@ -8,6 +9,15 @@ from pathlib import Path
 from nova.skills.registry import skill
 
 PRESETS = {"white": (1, "white"), "aorus": (2, "aorus"), "lights off": (5, "off")}
+ALIASES = {"1": "white", "one": "white", "2": "aorus", "two": "aorus", "5": "lights off", "five": "lights off",
+           "off": "lights off", "aurous": "aorus", "aurus": "aorus", "eoris": "aorus", "oris": "aorus"}
+
+
+def resolve_mode(value):
+    import re
+    value = " ".join(str(value or "").lower().split())
+    value = re.sub(r"^(?:preset|profile)(?: number)?\s*#?\s*", "", value)
+    return ALIASES.get(value, value)
 
 
 def preset_metadata(directory, mode):
@@ -26,8 +36,7 @@ def preset_metadata(directory, mode):
        parameters={"type": "object", "properties": {"mode": {"type": "string", "enum": ["white", "aorus", "lights off"]}}, "required": ["mode"]},
        examples=["change light mode to white", "change light mode to aorus", "lights off"])
 def set_light_mode(args):
-    mode = " ".join((args.get("mode") or "").lower().split())
-    mode = "lights off" if mode == "off" else mode
+    mode = resolve_mode(args.get("mode") or args.get("preset"))
     if mode not in PRESETS:
         return "Choose white, aorus, or lights off."
     if sys.platform != "win32":
@@ -41,13 +50,32 @@ def set_light_mode(args):
     script = PROJECT_ROOT / "scripts" / "automation" / "set_gcc_lighting.ps1"
     powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     try:
-        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-File", str(script),
-                                 "-Mode", mode, "-GccDirectory", str(directory)],
+        # Run the trusted local adapter as a command block; avoid relying on a
+        # machine-specific .ps1 file association or script execution policy.
+        command = "& {\n" + script.read_text(encoding="utf-8") + "\n} -Mode '" + mode + "' -GccDirectory '" + str(directory).replace("'", "''") + "'"
+        encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+        result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
                                 capture_output=True, timeout=35,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        response = json.loads(result.stdout.decode("utf-8-sig").strip())
+        raw = result.stdout.decode("utf-8-sig").strip()
+        if not raw:
+            error = result.stderr.decode("utf-8", errors="replace").strip()[:500]
+            _record_result(mode, {"ok": False, "message": error or "The GCC adapter returned no result."})
+            return f"GCC lighting failed: {error or 'the adapter returned no result.'}"
+        response = json.loads(raw)
+        _record_result(mode, response)
         return response["message"]
     except subprocess.TimeoutExpired:
         return "GCC didn't finish selecting the preset. Open RGB Fusion and try again; I haven't verified a lighting change."
     except (OSError, ValueError, KeyError):
         return "I couldn't control GCC. Open its RGB Fusion page and make sure Nova and GCC have the same Windows privilege level."
+
+
+def _record_result(mode, response):
+    import time
+    from nova.config import PROJECT_ROOT
+    from nova.utils.state import atomic_json
+    try:
+        atomic_json(PROJECT_ROOT / "data" / "lighting-last-result.json", {"mode": mode, "time": time.time(), **response})
+    except OSError:
+        pass

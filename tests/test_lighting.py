@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nova.brain.fastpath import route_command
-from nova.skills.lighting import preset_metadata, set_light_mode
+from nova.skills.lighting import preset_metadata, set_light_mode, resolve_mode
 
 
 class LightingTests(unittest.TestCase):
@@ -12,7 +12,16 @@ class LightingTests(unittest.TestCase):
         phrases = {"Nova, change light mode to white": "white",
                    "change light mode to aorus": "aorus",
                    "change light mode to lights off": "lights off",
-                   "lights off": "lights off"}
+                   "lights off": "lights off",
+                   "Turn off the lights.": "lights off",
+                   "Change Eoris Lighting": "aorus",
+                   "Switch preset to number 1.": "white",
+                   "switch preset to number 2.": "aorus",
+                   "switch preset to number 5.": "lights off",
+                   "set lighting profile number two": "aorus",
+                   "change light mode to preset number one": "white",
+                   "switch to preset number five": "lights off",
+                   "preset number five": "lights off"}
         for phrase, mode in phrases.items():
             with self.subTest(phrase=phrase), patch("nova.brain.fastpath.dispatch", return_value="selected") as dispatch:
                 self.assertEqual(route_command(phrase), ("selected", False))
@@ -41,6 +50,11 @@ class LightingTests(unittest.TestCase):
         with patch("nova.skills.lighting.subprocess.run") as run:
             self.assertIn("Choose", set_light_mode({"mode": "overclock"}))
             run.assert_not_called()
+
+    def test_model_tool_arguments_can_use_preset_numbers(self):
+        self.assertEqual(resolve_mode("preset number 1"), "white")
+        self.assertEqual(resolve_mode("2"), "aorus")
+        self.assertEqual(resolve_mode("profile five"), "lights off")
 
 
 if __name__ == "__main__":

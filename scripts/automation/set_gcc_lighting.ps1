@@ -6,9 +6,14 @@ param(
 # This adapter is limited to existing RGB presets. No profile file is modified.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$stage = 'verify saved presets'
+$controls = @()
 
 function Result([bool]$ok, [string]$message) {
-    @{ok=$ok; message=$message} | ConvertTo-Json -Compress
+    $diagnostics = @($controls | Select-Object -First 120 | ForEach-Object {
+        try { @{name=$_.Current.Name; id=$_.Current.AutomationId; class=$_.Current.ClassName; type=$_.Current.ControlType.ProgrammaticName} } catch {}
+    })
+    @{ok=$ok; message=$message; stage=$stage; controls=$diagnostics} | ConvertTo-Json -Depth 5 -Compress
 }
 
 try {
@@ -37,6 +42,7 @@ try {
         return $null
     }
 
+    $stage = 'find GCC window'
     $window = GccWindow
     if ($null -eq $window) {
         $launcher = Join-Path $GccDirectory 'LaunchGCC.exe'
@@ -55,6 +61,7 @@ try {
     }
     $window.SetFocus()
 
+    $stage = 'open RGB Fusion'
     # Navigate only through an identified RGB Fusion control; never guess coordinates.
     $controls = $window.FindAll($scope, $all)
     $rgb = @($controls | Where-Object { $_.Current.Name -match '^RGB\s*Fusion$' -and -not $_.Current.IsOffscreen })
@@ -77,14 +84,16 @@ try {
         ($_.Current.AutomationId -match 'RGB_Motherboard|RGBMotherboard|RGB_Sync_UI' -or
          $_.Current.ClassName -match 'ucRGB_Motherboard|RGB_Sync_UI')
     })
-    if ($rgbPanels.Count -ne 1) { throw 'GCC did not expose one identifiable RGB Fusion panel. Open RGB Fusion; no other settings will be touched.' }
-    $profile = @($rgbPanels[0].FindAll($scope, $all) | Where-Object {
+    $stage = 'find RGB profile selector'
+    $profileControls = if ($rgbPanels.Count -eq 1) { $rgbPanels[0].FindAll($scope, $all) } else { $controls }
+    $profile = @($profileControls | Where-Object {
         $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox -and
         -not $_.Current.IsOffscreen -and
         ($_.Current.AutomationId -match 'profile' -or $_.Current.Name -match '^profile' -or
          [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_).Current.ClassName -match 'ucProfileComboBox')
     })
     if ($profile.Count -ne 1) { throw 'Open GCC RGB Fusion so its single profile selector is visible; no preset was changed.' }
+    $stage = 'read RGB preset items'
     $expand = $null
     if ($profile[0].TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expand)) {
         $expand.Expand()
@@ -92,7 +101,16 @@ try {
     }
     $escapedLabel = [regex]::Escape($label)
     $labelPattern = '^(?:(?:Profile\s*)?' + $number + '\s*[:.\-]?\s*)?' + $escapedLabel + '$'
-    $candidates = @($profile[0].FindAll($scope, $all) | Where-Object {
+    $items = @($profile[0].FindAll($scope, $all) | Where-Object {
+        $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem
+    })
+    if ($rgbPanels.Count -ne 1) {
+        # Some WPF builds omit their RGB container from UIA. In that case the
+        # selector must expose multiple known RGB profile names before acting.
+        $knownNames = @($items | Where-Object { $_.Current.Name -imatch '^(?:(?:Profile\s*)?[125]\s*[:.\-]?\s*)?(white|aorus|off)$' } | ForEach-Object { $_.Current.Name } | Select-Object -Unique)
+        if ($knownNames.Count -lt 2) { throw 'The profile selector could not be verified as the RGB presets; no other settings were changed.' }
+    }
+    $candidates = @($items | Where-Object {
         $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and
         $_.Current.Name -imatch $labelPattern
     })
@@ -101,11 +119,12 @@ try {
     if (-not $candidates[0].TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$select)) {
         throw 'GCC does not expose a selectable RGB preset to Windows accessibility.'
     }
+    $stage = 'select RGB preset'
     $select.Select()
     if ($null -ne $expand) { $expand.Collapse() }
     Start-Sleep -Milliseconds 300
     # Only invoke an Apply control within the RGB selector's parent panel.
-    $panel = $rgbPanels[0]
+    $panel = if ($rgbPanels.Count -eq 1) { $rgbPanels[0] } else { [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($profile[0]) }
     $applyButtons = @($panel.FindAll($scope, $all) | Where-Object {
         $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
         $_.Current.Name -ieq 'Apply' -and -not $_.Current.IsOffscreen
@@ -116,6 +135,7 @@ try {
             $apply.Invoke()
         }
     }
+    $stage = 'verify active RGB preset'
     $verified = $false
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {

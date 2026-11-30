@@ -70,6 +70,12 @@ notes in the troubleshooting guide. Nova reports the actual model tag when switc
   select GCC presets 1, 2, and 5 (`off`). The adapter verifies saved preset names/numbers and
   targets an identifiable RGB Fusion profile selector. Live GCC UI validation is pending;
   if its controls are unavailable, Nova reports that instead of claiming a lighting change.
+- **Numbered lighting commands:** `switch preset to number 1`, `preset number two`, and
+  `turn off the lights` also execute directly. The latest GCC result and control diagnostics
+  are saved in `data/lighting-last-result.json`.
+- **Window controls:** `minimize brave`, `restore steam`, `close discord`, or
+  `minimize this window`. Closing requests normal window closure and preserves save prompts;
+  it does not force-kill an app or guarantee that a tray app quits its background process.
 - **Existing skills:** apps/sites, media/volume, notes, dictation, reminders, system stats,
   and confirmed PC sleep/shutdown/restart remain available.
 
@@ -114,6 +120,8 @@ automatically discovers it. Python imports use the `nova.` namespace.
 ```
 
 Downloads run only when explicitly invoked. Model pull progress is saved to
-`data/model-download.json`. A paused download is not resumed by launching Nova.
+`data/model-download.json`. The downloader reuses paused Ollama byte ranges, saves durable
+progress every five seconds, retries transient connection failures without a retry limit,
+and checks SHA-256 before registering the model. A paused download is not resumed by launching Nova.
 
 See [the roadmap](docs/ROADMAP.md) for correction learning and future integrations.

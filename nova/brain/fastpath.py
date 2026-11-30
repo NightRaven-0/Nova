@@ -145,6 +145,20 @@ def _companion_mode(kind):
     return set_companion(kind == "companion")
 
 
+def _lighting(m, _raw):
+    mode = next((value for value in m.groupdict().values() if value), "lights off")
+    from nova.skills.lighting import resolve_mode
+    mode = resolve_mode(mode)
+    return _say("set_light_mode", {"mode": mode}), False
+
+
+def _window_command(m, _raw):
+    action = {"minimise": "minimize", "quit": "close"}.get(m.group("action"), m.group("action"))
+    app = (m.groupdict().get("app") or "current window").strip()
+    app = re.sub(r"^(?:the |my )?(?:app(?:lication)? )?", "", app).strip() or "current window"
+    return _say("control_app_windows", {"action": action, "app": app}), False
+
+
 def _open(m, _raw) -> Optional[Reply]:
     from nova.skills.apps import _APPS, _find_shortcut
     from nova.skills.web import _WEBSITES
@@ -176,8 +190,10 @@ _TIME = (
 )
 
 _RULES: List[Tuple[str, Callable]] = [
-    (r"(?:change|set|switch) (?:the |my )?(?:light|lights|lighting|rgb)(?: mode)? to (?P<light>white|aorus|lights off|off)|(?P<off>lights off)",
-     lambda m, raw: (_say("set_light_mode", {"mode": m.group("light") or "lights off"}), False)),
+    (r"(?:change|set|switch)(?: the| my)? (?:light|lights|lighting|rgb)(?: mode| preset| profile)?(?: to)? (?P<light>white|aorus|aurus|aurous|eoris|oris|lights off|off)", _lighting),
+    (r"(?:turn|switch|shut)(?: the| my)? lights? (?P<off>off)|(?:turn|switch|shut) (?P<off_first>off)(?: the| my)? lights?|(?P<direct_off>lights off)", _lighting),
+    (r"(?:change|set|switch)(?: the| my)? (?P<color>white|aorus|aurus|aurous|eoris|oris)(?: light| lights| lighting| rgb)(?: mode)?", _lighting),
+    (r"(?:(?:change|set|switch|use|select)(?: to)?(?: the| my)? )?(?:(?:light|lights|lighting|rgb)(?: mode)?(?: to)? )?(?:preset|profile)(?: mode)?(?: to)?(?: number)? ?#?(?P<number>1|2|5|one|two|five)", _lighting),
     # Modes are local control-plane commands, never dependent on an LLM tool call.
     (r"(?P<mode>work|heavy|smart|everyday|normal|experimental|fast|gaming|automatic|auto|default)(?: mode)?", _set_mode),
     (r"(?P<mode>done gaming|stop gaming|gaming over)|(?:exit|leave|stop) (?P<unused>gaming mode)",
@@ -192,6 +208,7 @@ _RULES: List[Tuple[str, Callable]] = [
     (r"(?:cancel|discard) (?:the )?(?:reply|message|draft)",
      lambda m, raw: (__import__("nova.skills.messages", fromlist=["discard_pending"]).discard_pending(), False)),
     (r"(?P<kind>companion|quiet) mode", lambda m, raw: (_companion_mode(m.group("kind")), False)),
+    (r"(?P<action>minimize|minimise|close|restore|quit)(?: (?P<app>.+))?", _window_command),
     # Model switching is control-plane work: do it directly so it works even
     # when the current model cannot call tools (for example Gemma).
     (r"(?:switch to|use|change to) (?P<model>.+?)(?: model| brain)?", _switch_model),
