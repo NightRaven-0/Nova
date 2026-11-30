@@ -56,7 +56,7 @@ if it false-triggers or misses, raise/lower `WAKE_WORD_THRESHOLD` in `.env`.
 ## Route C — Picovoice Porcupine (~5 min)  ← fastest, but online creation + account
 1. Free account at https://console.picovoice.ai/ → type "Hey Nova" → download the `.ppn`.
 2. `pip install pvporcupine` and add a small `WakeWordDetector` adapter (same interface as
-   `wake/wake_word.py`). Detection runs offline; only model *creation* uses their console.
+   `nova/wake/wake_word.py`). Detection runs offline; only model *creation* uses their console.
 
 ---
 

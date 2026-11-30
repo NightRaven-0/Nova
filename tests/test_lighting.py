@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from brain.fastpath import route_command
-from skills.lighting import preset_metadata, set_light_mode
+from nova.brain.fastpath import route_command
+from nova.skills.lighting import preset_metadata, set_light_mode
 
 
 class LightingTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class LightingTests(unittest.TestCase):
                    "change light mode to lights off": "lights off",
                    "lights off": "lights off"}
         for phrase, mode in phrases.items():
-            with self.subTest(phrase=phrase), patch("brain.fastpath.dispatch", return_value="selected") as dispatch:
+            with self.subTest(phrase=phrase), patch("nova.brain.fastpath.dispatch", return_value="selected") as dispatch:
                 self.assertEqual(route_command(phrase), ("selected", False))
                 dispatch.assert_called_once_with("set_light_mode", {"mode": mode})
 
@@ -38,7 +38,7 @@ class LightingTests(unittest.TestCase):
                 preset_metadata(directory, "white")
 
     def test_unknown_lighting_mode_never_launches_automation(self):
-        with patch("skills.lighting.subprocess.run") as run:
+        with patch("nova.skills.lighting.subprocess.run") as run:
             self.assertIn("Choose", set_light_mode({"mode": "overclock"}))
             run.assert_not_called()
 

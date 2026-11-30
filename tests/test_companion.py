@@ -9,12 +9,12 @@ from types import SimpleNamespace
 from unittest.mock import patch, Mock
 
 import numpy as np
-from brain.memory import ConversationMemory
-from brain.gpt_llm import SpokenReply, resolve_model_name, SentenceStream
-from brain import model_policy
-from skills import messages, apps
-from tts.playback import AudioQueue, SpeechGate
-from utils.session import SessionJournal
+from nova.brain.memory import ConversationMemory
+from nova.brain.gpt_llm import SpokenReply, resolve_model_name, SentenceStream
+from nova.brain import model_policy
+from nova.skills import messages, apps
+from nova.tts.playback import AudioQueue, SpeechGate
+from nova.utils.session import SessionJournal
 
 
 class MemoryTests(unittest.TestCase):
@@ -110,7 +110,7 @@ class PlaybackTests(unittest.TestCase):
         self.assertFalse(audio.fill(output))
         self.assertEqual(audio.events.get(), ("end", "sentence"))
 
-    @patch("tts.playback.BARGE_USE_VAD", False)
+    @patch("nova.tts.playback.BARGE_USE_VAD", False)
     def test_speech_gate_requires_sustained_speech(self):
         gate = SpeechGate(threshold=.01, duration_ms=96)
         speech = np.full(512, .03, np.float32)
@@ -131,11 +131,11 @@ class ModeTests(unittest.TestCase):
         self.active = "qwen3:14b"
         installed = {"qwen3:8b", "qwen3:14b", "qwen3:4b", "qwen3.5:2b"}
         self.patches = [
-            patch("brain.model_ladder.installed_tags", return_value=installed),
-            patch("brain.gpt_llm.get_active_model", side_effect=lambda: self.active),
-            patch("brain.gpt_llm.set_active_model", side_effect=lambda tag: setattr(self, "active", tag)),
-            patch("brain.gpt_llm.warm_up_model"), patch("brain.model_ladder.unload"),
-            patch("brain.model_ladder.note_manual_switch"), patch("brain.model_policy.threading.Thread"),
+            patch("nova.brain.model_ladder.installed_tags", return_value=installed),
+            patch("nova.brain.gpt_llm.get_active_model", side_effect=lambda: self.active),
+            patch("nova.brain.gpt_llm.set_active_model", side_effect=lambda tag: setattr(self, "active", tag)),
+            patch("nova.brain.gpt_llm.warm_up_model"), patch("nova.brain.model_ladder.unload"),
+            patch("nova.brain.model_ladder.note_manual_switch"), patch("nova.brain.model_policy.threading.Thread"),
         ]
         for item in self.patches:
             item.start()
@@ -159,7 +159,7 @@ class ModeTests(unittest.TestCase):
 
     def test_game_closing_restores_model_automatically(self):
         model_policy.enter_gaming()
-        with patch("brain.model_policy.time.sleep"), patch("brain.model_policy.game_running", side_effect=[True, False, False, False]):
+        with patch("nova.brain.model_policy.time.sleep"), patch("nova.brain.model_policy.game_running", side_effect=[True, False, False, False]):
             model_policy._watch_game(model_policy._generation)
         self.assertEqual(self.active, "qwen3:14b")
 
@@ -196,7 +196,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_dirty_exit_offers_recovery_without_launching(self):
         self.path.write_text(json.dumps({"clean_exit": False, "windows": [self.window, self.window]}))
-        with patch("skills.apps.open_application") as launch:
+        with patch("nova.skills.apps.open_application") as launch:
             journal = self.start()
             self.assertIn("resume", journal.recovery_offer())
             self.assertEqual(journal.recovery_apps(), ["brave"])
@@ -211,7 +211,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(json.loads(self.path.read_text())["clean_exit"])
 
     def test_launch_batch_skips_running_apps(self):
-        with patch("skills.apps.is_running", side_effect=lambda app: app == "discord"), patch("skills.apps.open_application", return_value="Opening brave.") as launch:
+        with patch("nova.skills.apps.is_running", side_effect=lambda app: app == "discord"), patch("nova.skills.apps.open_application", return_value="Opening brave.") as launch:
             apps.launch_apps(["brave", "discord", "brave"])
         launch.assert_called_once_with({"app": "brave"})
 
@@ -222,30 +222,30 @@ class MessageTests(unittest.TestCase):
         self.window = {"hwnd": 3, "pid": 5, "process": "Discord.exe", "title": "Alex - Discord"}
 
     def test_draft_never_types_or_sends_and_flattens_newlines(self):
-        with patch("skills.messages.window_info", return_value=self.window), patch("skills.typing._send_text_windows") as type_text:
+        with patch("nova.skills.messages.window_info", return_value=self.window), patch("nova.skills.typing._send_text_windows") as type_text:
             reply = messages.draft_message({"text": "hello\nworld"})
             type_text.assert_not_called()
             self.assertIn("hello world", reply)
 
     def test_changed_conversation_cannot_receive_draft(self):
-        with patch("skills.messages.window_info", return_value=self.window):
+        with patch("nova.skills.messages.window_info", return_value=self.window):
             messages.draft_message({"text": "hello"})
-        with patch("skills.messages.window_info", return_value={**self.window, "title": "Someone else"}), patch("skills.typing._send_text_windows") as type_text:
+        with patch("nova.skills.messages.window_info", return_value={**self.window, "title": "Someone else"}), patch("nova.skills.typing._send_text_windows") as type_text:
             self.assertIn("changed", messages.send_pending())
             type_text.assert_not_called()
 
     def test_send_requires_verified_empty_editor_and_matching_draft(self):
-        with patch("skills.messages.window_info", return_value=self.window):
+        with patch("nova.skills.messages.window_info", return_value=self.window):
             messages.draft_message({"text": "hello"})
-            with patch("skills.messages.focused_editor", side_effect=[{"id": "a", "value": ""}, {"id": "a", "value": "hello"}]), patch("skills.typing._send_text_windows", return_value=5), patch("skills.typing._press_enter_windows") as enter:
+            with patch("nova.skills.messages.focused_editor", side_effect=[{"id": "a", "value": ""}, {"id": "a", "value": "hello"}]), patch("nova.skills.typing._send_text_windows", return_value=5), patch("nova.skills.typing._press_enter_windows") as enter:
                 self.assertIn("Send", messages.send_pending())
                 enter.assert_called_once()
             self.assertIn("no current", messages.send_pending())
 
     def test_unverified_editor_does_not_type(self):
-        with patch("skills.messages.window_info", return_value=self.window):
+        with patch("nova.skills.messages.window_info", return_value=self.window):
             messages.draft_message({"text": "hello"})
-            with patch("skills.messages.focused_editor", return_value=None), patch("skills.typing._send_text_windows") as type_text:
+            with patch("nova.skills.messages.focused_editor", return_value=None), patch("nova.skills.typing._send_text_windows") as type_text:
                 messages.send_pending()
                 type_text.assert_not_called()
 
