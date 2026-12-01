@@ -43,6 +43,9 @@ def _wait_for_wake(detector, monitor=None) -> str:
         dtype="int16", blocksize=FRAME,
     ) as stream:
         while True:
+            from nova.ui import state
+            if state.stopping():
+                return "stop"
             data, _ = stream.read(FRAME)
             if monitor is not None and monitor.has_pending():
                 return "proactive"
@@ -53,7 +56,6 @@ def _wait_for_wake(detector, monitor=None) -> str:
 def run_realtime() -> None:
     print_banner()
     phase1 = build_phase1_processor()
-    from nova.utils import afk
 
     detector = None
     if USE_WAKE_WORD:
@@ -71,6 +73,16 @@ def run_realtime() -> None:
         )
         monitor.start()
 
+    try:
+        _conversation(phase1, detector, monitor)
+    finally:
+        if monitor:
+            monitor.stop()
+
+
+def _conversation(phase1, detector, monitor):
+    from nova.ui import state
+    from nova.utils import afk
     from nova.utils.session import get_session
     session = get_session()
     offer = session.recovery_offer() if session else ""
@@ -88,7 +100,7 @@ def run_realtime() -> None:
             speak(greeting)
 
     def _say_proactive() -> None:
-        """Speak any nudges the monitor has queued (main thread = safe for audio)."""
+        """Deliver queued nudges on the voice worker, never the Qt thread."""
         if monitor:
             for msg in monitor.drain():
                 print_nova(msg)
@@ -110,10 +122,14 @@ def run_realtime() -> None:
     # the normal idle timeout instead of making Nova appear to sleep instantly.
     awake = detector is None or START_AWAKE
 
-    while True:
+    while not state.stopping():
         if detector and not awake:
+            state.set_phase("sleeping","Say the wake word")
             print_status("asleep — say the wake word to wake me")
-            if _wait_for_wake(detector, monitor) == "proactive":
+            wake_result=_wait_for_wake(detector, monitor)
+            if wake_result=="stop":
+                return
+            if wake_result == "proactive":
                 _say_proactive()      # a nudge came due while sleeping — say it, stay asleep
                 continue
             awake = True
@@ -135,6 +151,7 @@ def run_realtime() -> None:
             timeout = 30.0
         else:
             timeout = None
+        state.set_phase("listening","I'm listening")
         result = listen_and_transcribe(start_timeout_s=timeout)
 
         if result is None:  # nothing spoken within the window
@@ -170,6 +187,7 @@ def run_realtime() -> None:
         # Stream the reply: each sentence is spoken (and printed) as soon as the
         # brain finishes it. Talking over her stops the voice and the generation.
         line = NovaLine()
+        state.set_phase("thinking",user_input)
         if monitor:
             monitor.busy.set()
         try:

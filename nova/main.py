@@ -15,7 +15,9 @@ def _simple_loop():
     if offer:
         speak(offer)
 
-    while True:
+    from nova.ui import state
+    while not state.stopping():
+        state.set_phase("listening", "I'm listening")
         raw_text = listen_and_transcribe()
         if not raw_text:
             continue
@@ -37,11 +39,18 @@ def _simple_loop():
             break
 
         line = NovaLine()
+        state.set_phase("thinking",user_input)
         speak_stream(ask_gpt_stream(user_input), on_sentence=line)
         line.end()
 
 
 def _run():
+    from nova.ui import state
+    from nova.config import LOCAL_LLM_MODEL
+    state.set_model(LOCAL_LLM_MODEL)
+    state.set_phase("starting","Waking up")
+    if state.stopping():
+        return
     # Tidy up Nova's own old logs (>7 days) so activity logs never pile up.
     from nova.utils.logs import purge_old_logs
     deleted, freed = purge_old_logs(retention_days=7)
@@ -54,6 +63,8 @@ def _run():
     if LLM_BACKEND == "ollama":
         from nova.brain.gpt_llm import ensure_ollama, warm_up_model
         ensure_ollama()
+        if state.stopping():
+            return
         warm_up_model()  # load the model into VRAM now, not on the first question
 
     if TTS_BACKEND == "piper":
@@ -69,7 +80,7 @@ def _run():
         _simple_loop()
 
 
-def main():
+def main(overlay=True):
     import signal
     from nova.brain.gpt_llm import flush_memory, cancel_reply
     from nova.utils.session import start_session
@@ -83,7 +94,19 @@ def main():
 
     old_term = signal.signal(signal.SIGTERM, terminate)
     try:
-        _run()
+        from nova.ui import state
+        state.reset()
+        from nova.config import ISLAND_ENABLED
+        if overlay and ISLAND_ENABLED:
+            try:
+                from nova.ui.app import run_with_overlay
+            except ImportError:
+                print("[island] Qt isn't installed; using the console. Install requirements.txt to enable the island.")
+                _run()
+            else:
+                run_with_overlay(_run)
+        else:
+            _run()
         clean, reason = True, "normal exit"
     except KeyboardInterrupt:
         clean, reason = True, "keyboard interrupt"

@@ -31,6 +31,8 @@ class Hardware:
     gpu_temp: float | None = None
     cpu_temp: float | None = None
     disk: float = 0
+    disk_read: float = 0
+    disk_write: float = 0
     upload: float = 0
     download: float = 0
     uptime: float = 0

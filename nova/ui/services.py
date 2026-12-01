@@ -30,6 +30,7 @@ class IslandServices:
             self.settings = {}
         self.city = self.settings.get("weather_city", "")
         self.permission = False
+        self._weather_generation = 0
         self.loop = None
         self.thread = None
         self._closed = threading.Event()
@@ -97,17 +98,22 @@ class IslandServices:
 
     async def _weather_loop(self):
         while True:
+            self.weather_refresh.clear()
+            generation=self._weather_generation
             if self.city or self.permission:
                 try:
                     snapshot = await self.weather.refresh(self.city)
-                    self._publish(weather=snapshot)
+                    if generation==self._weather_generation:
+                        self._publish(weather=snapshot)
                 except PermissionError:
-                    self._publish(weather=Weather(error="Windows location access is off"))
+                    if generation==self._weather_generation:
+                        self._publish(weather=Weather(error="Windows location access is off"))
                 except TimeoutError:
-                    self._publish(weather=replace(self.view.weather, error="Location or weather timed out; retrying"))
+                    if generation==self._weather_generation:
+                        self._publish(weather=replace(self.view.weather, error="Location or weather timed out; retrying"))
                 except Exception:
-                    self._publish(weather=replace(self.view.weather, error="Weather unavailable; retrying"))
-            self.weather_refresh.clear()
+                    if generation==self._weather_generation:
+                        self._publish(weather=replace(self.view.weather, error="Weather unavailable; retrying"))
             try:
                 await asyncio.wait_for(self.weather_refresh.wait(), 600)
             except TimeoutError:
@@ -126,6 +132,7 @@ class IslandServices:
 
     def request_weather(self, city=None, permission=None):
         def request():
+            self._weather_generation+=1
             if city is not None:
                 self.city = city.strip()
                 self.settings["weather_city"] = self.city

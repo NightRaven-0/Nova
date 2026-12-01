@@ -154,10 +154,17 @@ def run(sentences, on_sentence=None, on_interrupt=None, barge_in=True):
                 audio.put(("done", None))
 
     def callback(output, frames, timing, status):
-        if audio.stop.is_set():
+        from nova.ui import state
+        if audio.stop.is_set() or state.stopping():
+            audio.stop.set()
             output.fill(0)
+            state.speech_finished()
             raise sd.CallbackAbort
-        if not audio.fill(output):
+        ongoing=audio.fill(output)
+        if audio.started:
+            level=float(np.sqrt(np.mean(output.astype(np.float32)**2)))/32768
+            state.audio_level(level)
+        if not ongoing:
             raise sd.CallbackStop
 
     gate = SpeechGate() if barge_in else None
@@ -210,6 +217,8 @@ def run(sentences, on_sentence=None, on_interrupt=None, barge_in=True):
             if kind == "end":
                 getattr(sentences, "sentence_finished", lambda _: None)(text)
     finally:
+        from nova.ui import state
+        state.speech_finished()
         if output is not None:
             if not audio.finished.is_set():
                 audio.abort()

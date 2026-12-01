@@ -115,6 +115,7 @@ class MediaProvider:
 class HardwareProvider:
     def __init__(self):
         self._network = None
+        self._disk_io = None
         self._sampled = time.monotonic()
         self._gpu = {}
         self._gpu_at = 0
@@ -124,11 +125,20 @@ class HardwareProvider:
         now = time.monotonic()
         memory = psutil.virtual_memory()
         counters = psutil.net_io_counters()
+        try:
+            disk_io = psutil.disk_io_counters()
+        except (OSError, RuntimeError):
+            disk_io = None
         upload = download = 0
+        disk_read = disk_write = 0
+        elapsed = max(.1, now - self._sampled)
         if self._network:
-            elapsed = max(.1, now - self._sampled)
             upload = max(0, counters.bytes_sent - self._network.bytes_sent) / elapsed
             download = max(0, counters.bytes_recv - self._network.bytes_recv) / elapsed
+        if disk_io and self._disk_io:
+            disk_read = max(0, disk_io.read_bytes - self._disk_io.read_bytes) / elapsed
+            disk_write = max(0, disk_io.write_bytes - self._disk_io.write_bytes) / elapsed
+        self._disk_io = disk_io
         self._network, self._sampled = counters, now
         if now - self._gpu_at > 4:
             self._gpu_at = now
@@ -155,6 +165,7 @@ class HardwareProvider:
             disk = 0
         return Hardware(cpu=psutil.cpu_percent(), ram=memory.percent, ram_used=memory.used / 1024**3,
                         ram_total=memory.total / 1024**3, cpu_temp=cpu_temp, disk=disk,
+                        disk_read=disk_read, disk_write=disk_write,
                         upload=upload, download=download, uptime=time.time() - psutil.boot_time(), **self._gpu)
 
 

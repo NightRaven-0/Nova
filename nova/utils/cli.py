@@ -18,7 +18,7 @@ _COLORS = {
 def _enable_ansi() -> None:
     """Turn on ANSI/VT colours and make stdout UTF-8 so the box-drawing banner
     (and any unicode Nova prints) never crashes a cp1252 Windows console."""
-    if os.name == "nt":
+    if os.name == "nt" and getattr(sys.stdout,"isatty",lambda:False)():
         os.system("")  # side effect: enables virtual-terminal processing on Win10+
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -27,7 +27,7 @@ def _enable_ansi() -> None:
 
 
 def _c(name: str) -> str:
-    if os.getenv("NO_COLOR"):
+    if os.getenv("NO_COLOR") or not getattr(sys.stdout,"isatty",lambda:False)():
         return ""
     return _COLORS.get(name, "")
 
@@ -86,10 +86,14 @@ def clear_line() -> None:
 
 
 def print_you(text: str) -> None:
+    from nova.ui.state import set_caption
+    set_caption(text)
     print(f"{_c('cyan')}   you {_c('reset')}  {text}")
 
 
 def print_nova(text: str) -> None:
+    from nova.ui.state import set_caption
+    set_caption(text)
     print(f"{_c('green')}   nova{_c('reset')}  {text}")
 
 
@@ -106,6 +110,8 @@ class NovaLine:
         self.started = False
 
     def __call__(self, text: str) -> None:
+        from nova.ui.state import set_caption
+        set_caption(text)
         if self.started:
             sys.stdout.write(" " + text)
         else:

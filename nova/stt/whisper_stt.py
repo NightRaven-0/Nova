@@ -63,6 +63,8 @@ def transcribe_buffer(audio: np.ndarray) -> str:
     """Transcribe a mono float32 16kHz numpy buffer. Reusable by the realtime loop."""
     if audio is None or audio.size == 0:
         return ""
+    from nova.ui import state
+    state.set_phase("transcribing")
     segments, _info = _model.transcribe(
         audio,
         language="en",

@@ -38,6 +38,12 @@ def media_control(args: dict) -> str:
     vk = _MEDIA_VK.get(action)
     if vk is None:
         return f"Unknown media action: {action}"
+    if action in {"play_pause","next","previous","stop"}:
+        from nova.ui.services import active_services
+        services=active_services()
+        accepted=services.voice_command(action) if services else None
+        if accepted is not None:
+            return f"Done: {action.replace('_',' ')} in the selected player." if accepted else "The selected player didn't accept that control."
     import ctypes
 
     KEYEVENTF_KEYUP = 0x0002

@@ -7,6 +7,13 @@ faster-whisper>=1.0.0   # offline GPU speech-to-text
 piper-tts>=1.2.0        # offline text-to-speech
 psutil>=5.9.0           # system stats for the 'vibe check' tool
 Pillow>=11.0            # local foreground screenshots for the vision skill
+PySide6-Essentials>=6.8  # native desktop island (Qt Core, Gui, Widgets)
+winrt-Windows.Media.Control>=3; sys_platform == 'win32'
+winrt-Windows.Media>=3; sys_platform == 'win32'
+winrt-Windows.Foundation>=3; sys_platform == 'win32'
+winrt-Windows.Foundation.Collections>=3; sys_platform == 'win32'
+winrt-Windows.Storage.Streams>=3; sys_platform == 'win32'
+winrt-Windows.Devices.Geolocation>=3; sys_platform == 'win32'
 
 # CUDA 12 runtime needed for GPU Whisper on Windows (omit if WHISPER_DEVICE=cpu):
 nvidia-cublas-cu12

@@ -64,6 +64,9 @@ def record_utterance(
         blocksize=frame_len,
     ) as stream:
         while True:
+            from nova.ui import state
+            if state.stopping():
+                return None
             data, _ = stream.read(frame_len)
             frame = data[:, 0].copy()
             level = rms(frame)
@@ -72,6 +75,7 @@ def record_utterance(
                 if level >= silence_threshold:
                     from nova.utils.afk import note_voice_activity
                     note_voice_activity()
+                    state.set_phase("recording")
                     started = True
                     captured.append(frame)
                 else:

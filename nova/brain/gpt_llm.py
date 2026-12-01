@@ -320,6 +320,9 @@ class Brain:
             self.client = OpenAI(api_key=OPENAI_API_KEY)
             self.model = OPENAI_LLM_MODEL
 
+        from nova.ui.state import set_model
+        set_model(self.model)
+
         # Model tags Ollama reports as not supporting tool-calling (e.g. gemma3).
         # For these we fall back to plain chat instead of erroring with a 400.
         self._no_tools = set()
@@ -748,6 +751,8 @@ def set_active_model(name: str) -> str:
     """Switch the live LLM for subsequent replies. Returns the resolved tag."""
     tag = resolve_model_name(name)
     _get_brain().model = tag
+    from nova.ui.state import set_model
+    set_model(tag)
     return tag
 
 

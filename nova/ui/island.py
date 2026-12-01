@@ -18,8 +18,9 @@ from nova.ui.models import Dashboard, MediaItem, Hardware, Weather, CalendarItem
 INK = "#f3f6fb"
 MUTED = "#89939f"
 MINT = "#a7edd7"
-PAGES = ("Music", "Calendar", "Weather", "System")
-HEIGHTS = (310, 360, 316, 330)
+PAGES = ("Music", "Calendar", "Weather", "Hardware")
+HEIGHTS = (310, 360, 316, 366)
+COMPACT_SIZE = 64
 PHASES = {"starting": "Waking up", "listening": "Listening", "recording": "Listening",
           "transcribing": "Understanding", "thinking": "Thinking", "speaking": "Speaking",
           "sleeping": "Waiting for you", "stopping": "Signing off", "error": "Needs attention"}
@@ -152,7 +153,7 @@ class Island(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setMouseTracking(True)
-        self.resize(88, 88)
+        self.resize(COMPACT_SIZE, COMPACT_SIZE)
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(220)
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -178,7 +179,7 @@ class Island(QWidget):
 
     def set_expanded(self, expanded, animate=True):
         self.expanded = expanded
-        target = QSize(416, HEIGHTS[self.page]) if expanded else QSize(88, 88)
+        target = QSize(416, HEIGHTS[self.page]) if expanded else QSize(COMPACT_SIZE, COMPACT_SIZE)
         self.animation.stop()
         if animate and not self.preview:
             self.animation.setStartValue(self.size()); self.animation.setEndValue(target); self.animation.start()
@@ -350,6 +351,12 @@ class Island(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         self._hits = []
+        assistant = self._assistant_override or state.snapshot()
+        if self.width() == COMPACT_SIZE and self.height() == COMPACT_SIZE:
+            # Only the glowing sphere is visible at rest, with no square or label.
+            self._orb(painter, COMPACT_SIZE/2, COMPACT_SIZE/2, 22, assistant.phase)
+            self._hits.append((QRectF(7,7,50,50),self._toggle_pin,"Pin Nova open"))
+            return
         body = QRectF(6, 6, self.width()-12, self.height()-12)
         for spread in (5, 3, 1):
             painter.setPen(Qt.PenStyle.NoPen); painter.setBrush(QColor(0,0,0,10+spread))
@@ -357,13 +364,9 @@ class Island(QWidget):
         gradient = QLinearGradient(body.topLeft(), body.bottomRight())
         gradient.setColorAt(0, QColor(24,30,38,252)); gradient.setColorAt(1,QColor(13,18,24,252))
         painter.setBrush(gradient); painter.setPen(QPen(QColor(142,165,178,50),1)); painter.drawRoundedRect(body,27,27)
-        assistant = self._assistant_override or state.snapshot()
         self._orb(painter,44,39,23,assistant.phase)
         self._hits.append((QRectF(14,10,60,61),self._toggle_pin,"Pin or collapse Nova"))
         if self.width() < 360:
-            label = PHASES.get(assistant.phase,"Nova").upper()
-            if len(label)>10: label = "NOVA"
-            text(painter,label,self.width()/2,73,8,MUTED,QFont.Weight.Medium,align="center")
             return
         text(painter,"nova",80,36,20,INK,QFont.Weight.DemiBold)
         label = PHASES.get(assistant.phase,"Ready")
@@ -458,15 +461,28 @@ class Island(QWidget):
         self._button(painter,QRectF(359,297,29,23),self.add_event,glyph="plus",tooltip="Add local calendar event")
 
     def _shift_month(self, delta):
-        self.month_offset += delta;self.update()
+        self.month_offset += delta
+        today=date.today()
+        index=today.year*12+today.month-1+self.month_offset
+        year,month=index//12,index%12+1
+        self.selected_day=date(year,month,min(self.selected_day.day,calendar.monthrange(year,month)[1]))
+        self.update()
 
     def _select_day(self, day):
-        self.selected_day=day;self.update()
+        self.selected_day=day
+        today=date.today()
+        self.month_offset=(day.year-today.year)*12+day.month-today.month
+        self.update()
 
     def _weather(self, painter):
         weather = self.dashboard.weather
         icon(painter,"location",QRectF(25,91,13,13),MINT)
-        text(painter,weather.location,45,102,11,MUTED,width=270)
+        text(painter,weather.location,45,102,11,MUTED,width=220)
+        text(painter,"Open-Meteo",389,102,8,MUTED,align="right")
+        def credits():
+            import webbrowser
+            webbrowser.open("https://open-meteo.com/")
+        self._hits.append((QRectF(309,87,82,22),credits,"Weather by Open-Meteo · CC BY 4.0"))
         if not weather.available:
             icon(painter,"weather",QRectF(180,122,50,50),MINT)
             text(painter,"Weather, wherever you are",208,199,15,INK,QFont.Weight.Medium,align="center")
@@ -482,7 +498,8 @@ class Island(QWidget):
             x=27+index*125
             text(painter,label,x,247,8,MUTED,QFont.Weight.Medium)
             text(painter,value,x,265,14,INK,QFont.Weight.Medium)
-        self._hits.append((QRectF(22,87,363,23),self.location_requested.emit,"Refresh device location · Weather by Open-Meteo"))
+        self._hits.insert(0,(QRectF(22,87,275,23),self.location_requested.emit,
+            weather.error or "Refresh device location · Weather updates every 10 minutes"))
 
     def _weather_art(self,painter,code,cx,cy):
         painter.save()
@@ -502,7 +519,7 @@ class Island(QWidget):
         text(painter,temp,389,103,9,MINT,align="right")
         ready=hardware.ram_total>0
         cards=[("CPU",hardware.cpu if ready else None,"Processor load"),
-               ("MEMORY",hardware.ram if ready else None,f"{hardware.ram_used:.1f} / {hardware.ram_total:.0f} GB"),
+               ("RAM",hardware.ram if ready else None,f"{hardware.ram_used:.1f} / {hardware.ram_total:.0f} GB"),
                ("GPU",hardware.gpu,"Graphics load"),
                ("VRAM",100*hardware.vram_used/hardware.vram_total if hardware.vram_total else None,
                 f"{hardware.vram_used:.1f} / {hardware.vram_total:.0f} GB" if hardware.vram_total else "Not reported")]
@@ -516,8 +533,12 @@ class Island(QWidget):
             if value is not None and value>0:
                 rounded(painter,QRectF(x+12,y+54,153*min(100,value)/100,3),MINT,1.5)
         fmt=lambda rate:f"{rate/1024**2:.1f} MB/s" if rate>=1024**2 else f"{rate/1024:.0f} KB/s"
-        text(painter,f"↓ {fmt(hardware.download)}     ↑ {fmt(hardware.upload)}",27,280,9,MUTED)
-        text(painter,f"Disk {hardware.disk:.0f}%",389,280,9,MUTED,align="right")
+        text(painter,f"Disk {hardware.disk:.0f}% used",27,281,10,MUTED)
+        text(painter,f"R {fmt(hardware.disk_read)} · W {fmt(hardware.disk_write)}",389,281,9,MUTED,align="right")
+        text(painter,"NET DOWN",27,302,8,MUTED,QFont.Weight.DemiBold)
+        text(painter,fmt(hardware.download),27,318,12,INK,QFont.Weight.Medium)
+        text(painter,"NET UP",215,302,8,MUTED,QFont.Weight.DemiBold)
+        text(painter,fmt(hardware.upload),215,318,12,INK,QFont.Weight.Medium)
 
 
 def preview(path, page=0, collapsed=False):

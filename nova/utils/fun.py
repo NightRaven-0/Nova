@@ -23,6 +23,7 @@ def _gpu_stats() -> str:
              "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
              "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=5,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
         )
         if out.returncode == 0 and out.stdout.strip():
             u, mu, mt, t = [x.strip() for x in out.stdout.strip().splitlines()[0].split(",")]

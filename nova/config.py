@@ -177,6 +177,7 @@ AFK_REPLY_CONTACTS = {s.strip().casefold() for s in os.getenv("AFK_REPLY_CONTACT
 AFK_SELF_NAME = os.getenv("AFK_SELF_NAME", "").strip()
 AFK_REPLY_TEXT = os.getenv("AFK_REPLY_TEXT", "Nova here, their local assistant. They're away from the keyboard and will reply when they're back.")
 AFK_REPLY_COOLDOWN_S = float(os.getenv("AFK_REPLY_COOLDOWN_S", "900"))
+ISLAND_ENABLED = _env_flag("ISLAND_ENABLED", "1")
 
 # ---------------------------------------------------------------------------
 # Derived / legacy flags (kept for backward compatibility)

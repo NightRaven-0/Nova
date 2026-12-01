@@ -33,7 +33,13 @@ def listen_and_transcribe():
     ):
         print("Listening... speak now.")
         while True:
-            data = q.get()
+            from nova.ui import state
+            if state.stopping():
+                return None
+            try:
+                data = q.get(timeout=.25)
+            except queue.Empty:
+                continue
             if rec.AcceptWaveform(data):
                 result = json.loads(rec.Result())
                 text = result.get("text", "")
