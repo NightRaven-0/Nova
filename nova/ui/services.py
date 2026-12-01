@@ -149,12 +149,14 @@ class IslandServices:
     async def _command(self, action, target):
         try:
             accepted = await self.media.command(action, target)
-            self._publish(notice="" if accepted else "This player didn't accept that control")
+            item = next((item for item in self.view.media if item.id==target),None)
+            print(f"[media] {item.app if item else 'closed player'}: {action}; accepted={accepted}")
+            self._publish(notice="" if accepted else "Player rejected control")
             items, selected = await self.media.refresh()
             self._publish(media=items, selected=selected)
             return accepted
         except Exception:
-            self._publish(notice="The selected player is unavailable")
+            self._publish(notice="Player is unavailable")
             return False
 
     def send_command(self, action, target=None):

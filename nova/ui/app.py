@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QPushButton,
 
 from nova.ui import state
 from nova.ui.island import Island
+from nova.ui.theme import ORB_COLORS, apply_theme
 from nova.ui.services import IslandServices
 
 
@@ -27,7 +28,8 @@ def tray_icon():
     painter=QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     gradient=QRadialGradient(QPointF(22,20),48)
-    gradient.setColorAt(0,QColor("#ecfff3"));gradient.setColorAt(.4,QColor("#85dfc7"));gradient.setColorAt(1,QColor("#6d76bb"))
+    for position,tint in ORB_COLORS:
+        gradient.setColorAt(position,QColor(tint))
     painter.setBrush(gradient);painter.setPen(Qt.PenStyle.NoPen);painter.drawEllipse(7,7,50,50);painter.end()
     return QIcon(image)
 
@@ -117,6 +119,7 @@ class LocationAccess(QObject):
 
 def run_with_overlay(voice_loop):
     app=QApplication.instance() or QApplication(sys.argv[:1])
+    apply_theme(app)
     app.setApplicationName("Nova")
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(tray_icon())

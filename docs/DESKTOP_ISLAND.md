@@ -3,6 +3,8 @@
 Launch `run_nova.bat` for the small circular sphere at the top center of your screen. The launcher uses the existing virtual environment and runs without a console window. Nova's voice engine runs on a separate thread, so listening, model loading, and streaming replies do not block the interface.
 
 - Hover to expand; move away to collapse. Click the sphere to keep the panel open.
+- Expansion is a horizontal ribbon, approximately 1,120 × 138 physical pixels, centered on the monitor. Its bottom stays within the first 155 physical pixels, including on scaled Windows displays. Narrow screens reduce the width.
+- All surfaces, artwork, text, meters, menus, and dialogs share the five colors in `nova/ui/theme.py`: shadow grey `#1a1423`, midnight violet `#372549`, mauve shadow `#774c60`, dusty mauve `#b75d69`, and almond silk `#eacdc2`. Text uses almond silk for contrast. Hardware values are 19–24 pixels with 12-pixel labels; input dialogs use 14-pixel text.
 - Scroll down over the island to cycle through Music, Calendar, Weather, and Hardware. Scroll up to go back, or click the bottom navigation icons.
 - The sphere moves with the amplitude of Nova's actual Piper audio. Barge-in clears the speaking state when playback stops.
 - Right-click for location settings, hiding, and quitting. The system tray icon can show the island again. Quit waits for the voice loop to finish and preserves Nova's normal memory checkpoint.
@@ -13,9 +15,13 @@ The source selector lists media sessions supplied by Windows. Select Brave, YouT
 
 Windows can only expose players that publish a system media session. Disabled controls mean the player does not advertise support. Closing a player removes its session. Song titles, artwork, timing, and available controls come from the player; missing metadata stays blank rather than being invented.
 
+Play/pause uses the selected session's explicit play or pause action first, with toggle as a fallback when supported. Rejected commands appear in the ribbon and `logs/nova-console.log`. Optional live playback diagnostic: `.venv\Scripts\python.exe -m scripts.diagnostics.island_check --test-player "YouTube Music"`. This briefly changes playback and restores the original playing/paused state; the diagnostic without that option remains read-only.
+
 ## Calendar
 
 The calendar combines Nova's reminders with local events. Select a day and use the add button to save an event. Month arrows navigate the calendar. Local events are stored in `data/island-calendar.json`; this is not an Outlook or Google Calendar connection. Local events appear in the calendar; spoken alerts still use Nova's reminder commands.
+
+City entry and calendar editing use separate, focusable dialogs. Nova hides the ribbon while you edit, then restores it when you accept or cancel, so its always-on-top window cannot cover the editor.
 
 ## Weather that travels with you
 

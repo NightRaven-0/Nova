@@ -104,11 +104,24 @@ class MediaProvider:
         session = self.handles.get(target or self.selected)
         if session is None:
             return False
-        names = {"play_pause": "try_toggle_play_pause_async", "next": "try_skip_next_async",
-                 "previous": "try_skip_previous_async", "stop": "try_stop_async"}
-        if action not in names:
-            return False
         async with asyncio.timeout(4):
+            if action == "play_pause":
+                playback = session.get_playback_info()
+                controls = playback.controls
+                playing = int(playback.playback_status) == 4
+                # Browser/Electron sessions can expose play and pause without a
+                # working toggle handler. Use the explicit action for their state.
+                explicit = "try_pause_async" if playing else "try_play_async"
+                enabled = controls.is_pause_enabled if playing else controls.is_play_enabled
+                if enabled and hasattr(session, explicit):
+                    if bool(await getattr(session, explicit)()):
+                        return True
+                if controls.is_play_pause_toggle_enabled:
+                    return bool(await session.try_toggle_play_pause_async())
+                return False
+            names = {"next": "try_skip_next_async", "previous": "try_skip_previous_async", "stop": "try_stop_async"}
+            if action not in names:
+                return False
             return bool(await getattr(session, names[action])())
 
 

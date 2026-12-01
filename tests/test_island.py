@@ -61,6 +61,36 @@ class FakeSession:
 
 
 class MediaTests(unittest.IsolatedAsyncioTestCase):
+    async def test_separate_play_and_pause_work_without_a_toggle_handler(self):
+        session=FakeSession("YouTube Music")
+        session.playing=False
+        def info():
+            return SimpleNamespace(playback_status=4 if session.playing else 5,
+                controls=SimpleNamespace(is_play_enabled=not session.playing,is_pause_enabled=session.playing,
+                                         is_play_pause_toggle_enabled=False))
+        async def play():
+            session.commands.append("play");session.playing=True;return True
+        async def pause():
+            session.commands.append("pause");session.playing=False;return True
+        session.get_playback_info=info
+        session.try_play_async=play
+        session.try_pause_async=pause
+        provider=MediaProvider();provider.handles={"ytm":session};provider.selected="ytm"
+        self.assertTrue(await provider.command("play_pause"))
+        self.assertTrue(session.playing)
+        self.assertTrue(await provider.command("play_pause"))
+        self.assertFalse(session.playing)
+        self.assertEqual(session.commands,["play","pause"])
+
+    async def test_rejected_explicit_action_can_use_an_advertised_toggle(self):
+        session=FakeSession("YouTube Music")
+        async def pause():
+            session.commands.append("pause");return False
+        session.try_pause_async=pause
+        provider=MediaProvider();provider.handles={"ytm":session}
+        self.assertTrue(await provider.command("play_pause","ytm"))
+        self.assertEqual(session.commands,["pause","toggle"])
+
     async def test_sessions_keep_stable_ids_and_only_selected_player_is_controlled(self):
         first,second=FakeSession("Brave"),FakeSession("Spotify")
         provider=MediaProvider()
@@ -116,12 +146,11 @@ class IslandWidgetTests(unittest.TestCase):
         state.reset()
 
     def test_four_pages_expand_and_collapse_to_the_small_circle(self):
-        from nova.ui.island import Island,HEIGHTS
+        from nova.ui.island import Island
         island=Island(preview=True)
         for page in range(4):
             island.set_page(page)
-            self.assertEqual(island.width(),416)
-            self.assertEqual(island.height(),HEIGHTS[page])
+            self.assertEqual((island.width(),island.height()),(1120,138))
         island.set_expanded(False,animate=False)
         self.assertEqual((island.width(),island.height()),(64,64))
         island.close()
@@ -142,9 +171,67 @@ class IslandWidgetTests(unittest.TestCase):
             path=Path(folder)/"island.png"
             preview(path)
             with Image.open(path) as image:
-                self.assertEqual(image.size,(416,310))
+                self.assertEqual(image.size,(1120,138))
                 self.assertEqual(image.getpixel((0,0))[3],0)
                 self.assertGreater(image.getpixel((43,39))[1],100)
+
+    def test_ribbon_stays_above_physical_pixel_155_on_scaled_monitors(self):
+        from PySide6.QtCore import QRect
+        from nova.ui.layout import ribbon_geometry
+        for origin in ((0,0),(-1920,120)):
+            for dpr in (1,1.25,1.5,2):
+                with self.subTest(origin=origin,dpr=dpr):
+                    screen=QRect(*origin,1920,1080)
+                    available=QRect(*origin,1920,1040)
+                    panel=ribbon_geometry(screen,available,dpr)
+                    self.assertLessEqual((panel.y()+panel.height()-screen.y())*dpr,155)
+                    self.assertLessEqual(abs(panel.center().x()-available.center().x()),1)
+                    self.assertAlmostEqual(panel.width()*dpr,1120,delta=1)
+
+    def test_ribbon_fits_a_narrow_monitor_and_a_top_taskbar(self):
+        from PySide6.QtCore import QRect
+        from nova.ui.layout import ribbon_geometry
+        panel=ribbon_geometry(QRect(0,0,800,600),QRect(0,40,800,560))
+        self.assertLessEqual(panel.width(),776)
+        self.assertGreaterEqual(panel.y(),40)
+        self.assertLessEqual(panel.y()+panel.height(),155)
+
+    def test_city_editor_accepts_typing_without_the_overlay_covering_it(self):
+        from PySide6.QtCore import QTimer, Qt
+        from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit
+        from nova.ui.island import Island
+        services=Mock();services.city=""
+        island=Island(services,preview=True);island.show()
+        observations={}
+        def enter_city():
+            dialog=QApplication.activeModalWidget()
+            if not isinstance(dialog,QInputDialog):
+                observations["error"]="City editor was not modal"
+                if dialog: dialog.reject()
+                return
+            observations["hidden"]=not island.isVisible()
+            observations["focusable"]=not bool(dialog.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
+            editor=dialog.findChild(QLineEdit)
+            editor.setFocus();editor.insert("Pune")
+            dialog.accept()
+        QTimer.singleShot(0,enter_city)
+        island.choose_city()
+        self.assertEqual(observations,{"hidden":True,"focusable":True})
+        services.request_weather.assert_called_once_with(city="Pune")
+        self.assertTrue(island.isVisible())
+        island.close()
+
+    def test_cancel_city_restores_the_ribbon_without_changing_location(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from nova.ui.island import Island
+        services=Mock();services.city=""
+        island=Island(services,preview=True);island.show()
+        QTimer.singleShot(0,lambda:QApplication.activeModalWidget().reject())
+        island.choose_city()
+        services.request_weather.assert_not_called()
+        self.assertTrue(island.isVisible())
+        island.close()
 
     def test_compact_render_has_only_a_small_circular_sphere(self):
         from nova.ui.island import preview
@@ -157,6 +244,17 @@ class IslandWidgetTests(unittest.TestCase):
                 self.assertGreater(image.getpixel((32,32))[3],200)
                 for corner in ((0,0),(63,0),(0,63),(63,63)):
                     self.assertEqual(image.getpixel(corner)[3],0)
+
+    def test_cover_art_uses_only_the_palette_and_preserves_transparency(self):
+        from PySide6.QtGui import QColor, QImage
+        from nova.ui.theme import PALETTE, themed_artwork
+        source=QImage(64,1,QImage.Format.Format_RGBA8888)
+        for x in range(64):
+            source.setPixelColor(x,0,QColor(x*4,255-x*4,x*2,180))
+        result=themed_artwork(source)
+        colors={result.pixelColor(x,0).name() for x in range(result.width())}
+        self.assertTrue(colors.issubset(set(PALETTE)))
+        self.assertEqual(result.pixelColor(0,0).alpha(),180)
 
     def test_location_permission_is_polled_on_ui_thread_without_fetching(self):
         from nova.ui.app import LocationAccess
