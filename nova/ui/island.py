@@ -1,0 +1,548 @@
+"""The compact, scrollable desktop island, drawn with Qt's native painter."""
+from __future__ import annotations
+
+import calendar
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+import math
+import os
+import time
+
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
+from PySide6.QtWidgets import QApplication, QDateTimeEdit, QDialog, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton, QVBoxLayout, QWidget
+
+from nova.ui import state
+from nova.ui.models import Dashboard, MediaItem, Hardware, Weather, CalendarItem, weather_label
+
+INK = "#f3f6fb"
+MUTED = "#89939f"
+MINT = "#a7edd7"
+PAGES = ("Music", "Calendar", "Weather", "System")
+HEIGHTS = (310, 360, 316, 330)
+PHASES = {"starting": "Waking up", "listening": "Listening", "recording": "Listening",
+          "transcribing": "Understanding", "thinking": "Thinking", "speaking": "Speaking",
+          "sleeping": "Waiting for you", "stopping": "Signing off", "error": "Needs attention"}
+
+
+def load_fonts():
+    # The offscreen Qt backend doesn't enumerate Windows fonts automatically.
+    from pathlib import Path
+    directory = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts"
+    for name in ("segoeui.ttf", "seguisb.ttf", "segoeuib.ttf", "segoeuil.ttf"):
+        path = directory / name
+        if path.is_file():
+            QFontDatabase.addApplicationFont(str(path))
+
+
+def color(value, alpha=None):
+    result = QColor(value)
+    if alpha is not None:
+        result.setAlpha(alpha)
+    return result
+
+
+def text(painter, value, x, y, size=12, tint=INK, weight=QFont.Weight.Normal, width=None, align="left"):
+    font = QFont("Segoe UI", -1, weight)
+    font.setPixelSize(size)
+    painter.setFont(font)
+    painter.setPen(color(tint))
+    value = str(value)
+    metrics = QFontMetrics(font)
+    if width is not None:
+        value = metrics.elidedText(value, Qt.TextElideMode.ElideRight, int(width))
+    if align == "right":
+        x -= metrics.horizontalAdvance(value)
+    elif align == "center":
+        x -= metrics.horizontalAdvance(value) / 2
+    painter.drawText(QPointF(x, y), value)
+
+
+def rounded(painter, rect, fill, radius=14, border=None):
+    painter.setPen(QPen(color(border), 1) if border else Qt.PenStyle.NoPen)
+    painter.setBrush(color(fill))
+    painter.drawRoundedRect(rect, radius, radius)
+
+
+def icon(painter, name, rect, tint=INK):
+    painter.save()
+    painter.translate(rect.center())
+    scale = rect.width() / 20
+    painter.scale(scale, scale)
+    painter.setPen(QPen(color(tint), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    path = QPainterPath()
+    if name in ("next", "previous"):
+        direction = 1 if name == "next" else -1
+        painter.scale(direction, 1)
+        painter.setBrush(color(tint))
+        path.moveTo(-5, -6); path.lineTo(3, 0); path.lineTo(-5, 6); path.closeSubpath()
+        painter.drawPath(path)
+        painter.drawLine(QPointF(6, -6), QPointF(6, 6))
+    elif name == "play":
+        painter.setBrush(color(tint))
+        path.moveTo(-3, -7); path.lineTo(7, 0); path.lineTo(-3, 7); path.closeSubpath()
+        painter.drawPath(path)
+    elif name == "pause":
+        painter.setBrush(color(tint)); painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(QRectF(-5, -6, 3, 12), 1, 1)
+        painter.drawRoundedRect(QRectF(2, -6, 3, 12), 1, 1)
+    elif name == "music":
+        painter.drawLine(QPointF(-3, 4), QPointF(-3, -5)); painter.drawLine(QPointF(-3, -5), QPointF(6, -7))
+        painter.drawLine(QPointF(6, -7), QPointF(6, 2)); painter.drawEllipse(QRectF(-8, 2, 5, 4)); painter.drawEllipse(QRectF(1, 0, 5, 4))
+    elif name == "calendar":
+        painter.drawRoundedRect(QRectF(-7, -6, 14, 13), 2, 2)
+        painter.drawLine(QPointF(-7, -2), QPointF(7, -2))
+        painter.drawLine(QPointF(-3, -8), QPointF(-3, -4)); painter.drawLine(QPointF(3, -8), QPointF(3, -4))
+        for x in (-3, 2):
+            painter.drawPoint(QPointF(x, 2)); painter.drawPoint(QPointF(x, 5))
+    elif name == "weather":
+        painter.drawEllipse(QRectF(-4, -4, 8, 8))
+        for index in range(8):
+            angle = index * math.pi / 4
+            painter.drawLine(QPointF(math.cos(angle)*6, math.sin(angle)*6), QPointF(math.cos(angle)*8, math.sin(angle)*8))
+    elif name == "system":
+        painter.drawRoundedRect(QRectF(-5, -5, 10, 10), 1, 1)
+        painter.drawRect(QRectF(-2, -2, 4, 4))
+        for pos in (-3, 3):
+            painter.drawLine(QPointF(pos, -8), QPointF(pos, -5)); painter.drawLine(QPointF(pos, 5), QPointF(pos, 8))
+            painter.drawLine(QPointF(-8, pos), QPointF(-5, pos)); painter.drawLine(QPointF(5, pos), QPointF(8, pos))
+    elif name in ("left", "right", "down"):
+        if name == "right": painter.rotate(180)
+        if name == "down": painter.rotate(-90)
+        path.moveTo(2, -4); path.lineTo(-2, 0); path.lineTo(2, 4); painter.drawPath(path)
+    elif name == "more":
+        painter.setBrush(color(tint)); painter.setPen(Qt.PenStyle.NoPen)
+        for x in (-5, 0, 5): painter.drawEllipse(QPointF(x, 0), 1, 1)
+    elif name == "location":
+        painter.drawEllipse(QRectF(-5, -5, 10, 10)); painter.drawEllipse(QRectF(-1, -1, 2, 2))
+        for angle in range(4):
+            theta = angle * math.pi / 2
+            painter.drawLine(QPointF(math.cos(theta)*6, math.sin(theta)*6), QPointF(math.cos(theta)*9, math.sin(theta)*9))
+    elif name == "plus":
+        painter.drawLine(QPointF(-5, 0), QPointF(5, 0)); painter.drawLine(QPointF(0, -5), QPointF(0, 5))
+    painter.restore()
+
+
+class Island(QWidget):
+    location_requested = Signal()
+    quit_requested = Signal()
+
+    def __init__(self, services=None, preview=False):
+        super().__init__()
+        load_fonts()
+        self.services = services
+        self.preview = preview
+        self.dashboard = Dashboard()
+        self.page = 0
+        self.expanded = False
+        self.pinned = False
+        self.month_offset = 0
+        self.selected_day = date.today()
+        self._hits = []
+        self._art_key = None
+        self._art = QImage()
+        self._level = 0.0
+        self._phase = 0.0
+        self._last_tick = time.monotonic()
+        self._menu_open = False
+        self._assistant_override = None
+        self.setWindowTitle("Nova Island")
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setMouseTracking(True)
+        self.resize(88, 88)
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(220)
+        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.valueChanged.connect(self._resize_step)
+        self.collapse_timer = QTimer(self)
+        self.collapse_timer.setSingleShot(True)
+        self.collapse_timer.setInterval(600)
+        self.collapse_timer.timeout.connect(self._auto_collapse)
+        self.timer = QTimer(self)
+        self.timer.setInterval(33)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start()
+        self._place()
+
+    def _place(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        self.move(area.x() + (area.width() - self.width()) // 2, area.y() + 10)
+
+    def _resize_step(self, size):
+        self.resize(size)
+        self._place()
+
+    def set_expanded(self, expanded, animate=True):
+        self.expanded = expanded
+        target = QSize(416, HEIGHTS[self.page]) if expanded else QSize(88, 88)
+        self.animation.stop()
+        if animate and not self.preview:
+            self.animation.setStartValue(self.size()); self.animation.setEndValue(target); self.animation.start()
+        else:
+            self._resize_step(target)
+        self.update()
+
+    def set_page(self, page):
+        self.page = page % len(PAGES)
+        self.set_expanded(True)
+
+    def update_dashboard(self, dashboard):
+        self.dashboard = dashboard
+        self.update()
+
+    def _tick(self):
+        now = time.monotonic()
+        view = self._assistant_override or state.snapshot()
+        desired = min(1, view.level * 6)
+        self._level += (desired - self._level) * (.45 if desired > self._level else .16)
+        self._phase += min(.1, now - self._last_tick) * (1.8 if view.phase == "speaking" else .6)
+        self._last_tick = now
+        self.timer.setInterval(33 if self.expanded or view.phase in {"speaking", "thinking"} else 80)
+        self.update()
+
+    def enterEvent(self, event):
+        self.collapse_timer.stop()
+        self.set_expanded(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if not self.pinned and not self._menu_open:
+            self.collapse_timer.start()
+        super().leaveEvent(event)
+
+    def _auto_collapse(self):
+        if not self.pinned and not self._menu_open and not self.underMouse():
+            self.set_expanded(False)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta:
+            self.set_page(self.page + (1 if delta < 0 else -1))
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        hover = next((item for item in reversed(self._hits) if item[0].contains(event.position())), None)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if hover else Qt.CursorShape.ArrowCursor)
+        self.setToolTip(hover[2] if hover else "Scroll for calendar, weather, and hardware. Click the sphere to pin open.")
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.RightButton:
+            self.context_menu(); return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        for rect, action, tooltip in reversed(self._hits):
+            if rect.contains(event.position()):
+                action(); event.accept(); return
+
+    def mouseDoubleClickEvent(self, event):
+        if self.page == 1 and self.expanded:
+            self.add_event()
+
+    def closeEvent(self, event):
+        event.accept()
+        self.hide()
+
+    def _toggle_pin(self):
+        self.pinned = not self.pinned
+        self.set_expanded(self.pinned or not self.expanded)
+
+    def context_menu(self):
+        self._menu_open = True
+        menu = QMenu(self)
+        menu.setStyleSheet("QMenu {background:#1b2027;color:#f0f4f8;border:1px solid #353e47;border-radius:10px;padding:7px;} QMenu::item {padding:7px 20px;} QMenu::item:selected {background:#303b41;border-radius:6px;}")
+        pin = menu.addAction("Keep expanded")
+        pin.setCheckable(True); pin.setChecked(self.pinned)
+        pin.triggered.connect(lambda checked: (setattr(self, "pinned", checked), self.set_expanded(checked)))
+        menu.addAction("Use device location", self.location_requested.emit)
+        menu.addAction("Choose weather city…", self.choose_city)
+        menu.addSeparator()
+        menu.addAction("Hide island", self.hide)
+        menu.addAction("Quit Nova", self.quit_requested.emit)
+        menu.exec(self.mapToGlobal(self.rect().bottomRight()))
+        self._menu_open = False
+        self.collapse_timer.start()
+
+    def choose_city(self):
+        self._menu_open = True
+        city, accepted = QInputDialog.getText(self, "Weather location", "City (or use device location from the menu):")
+        if accepted and city.strip() and self.services:
+            self.services.request_weather(city=city)
+        self._menu_open = False
+
+    def add_event(self):
+        if self.services is None:
+            return
+        self._menu_open = True
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Add calendar event")
+        dialog.setStyleSheet("QDialog {background:#171d24;color:#eef4fa;} QLabel {color:#eef4fa;} QLineEdit,QDateTimeEdit {padding:8px;background:#252e37;color:#eef4fa;border:1px solid #414e59;border-radius:6px;} QPushButton {padding:8px;background:#a7edd7;color:#15211d;border:0;border-radius:7px;}")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("What is coming up?"))
+        title = QLineEdit(); title.setPlaceholderText("Event title"); layout.addWidget(title)
+        when = QDateTimeEdit(datetime.combine(self.selected_day, datetime.now().time()).replace(second=0, microsecond=0))
+        when.setCalendarPopup(True); layout.addWidget(when)
+        button = QPushButton("Add event"); button.clicked.connect(dialog.accept); layout.addWidget(button)
+        if dialog.exec() == QDialog.DialogCode.Accepted and title.text().strip():
+            self.services.add_event(when.dateTime().toPython(), title.text())
+        self._menu_open = False
+
+    def source_menu(self):
+        if not self.dashboard.media:
+            return
+        self._menu_open = True
+        menu = QMenu(self)
+        menu.setStyleSheet("QMenu {background:#1b2027;color:#f1f6fa;border:1px solid #35424b;padding:6px;} QMenu::item {padding:8px 14px;} QMenu::item:selected {background:#303d43;}")
+        for item in self.dashboard.media:
+            action = menu.addAction(f"{item.app}  ·  {item.title[:38]}")
+            action.setCheckable(True); action.setChecked(item.id == self.dashboard.selected)
+            if self.services:
+                action.triggered.connect(lambda checked=False, token=item.id: self.services.select(token))
+        menu.exec(self.mapToGlobal(self.rect().center()))
+        self._menu_open = False
+
+    def _button(self, painter, rect, action, label="", glyph=None, enabled=True, accent=False, tooltip=""):
+        rounded(painter, rect, "#a7edd7" if accent and enabled else "#252d35", min(14, rect.height()/2))
+        tint = "#172820" if accent and enabled else INK if enabled else "#59636e"
+        if glyph:
+            icon(painter, glyph, QRectF(rect.center().x()-10, rect.center().y()-10, 20, 20), tint)
+        if label:
+            text(painter, label, rect.center().x(), rect.center().y()+4, 11, tint, QFont.Weight.Medium, align="center")
+        if enabled:
+            self._hits.append((rect, action, tooltip or label))
+
+    def _orb(self, painter, cx, cy, radius, phase):
+        motion = self._level if phase == "speaking" else .07 if phase == "thinking" else .025
+        cx += math.sin(self._phase*1.3) * motion * 3
+        cy += math.cos(self._phase*1.7) * motion * 2
+        glow = QRadialGradient(QPointF(cx, cy), radius + 14)
+        glow.setColorAt(0, color(MINT, 70)); glow.setColorAt(.6, color("#89b6df", 22)); glow.setColorAt(1, color(MINT, 0))
+        painter.setPen(Qt.PenStyle.NoPen); painter.setBrush(glow)
+        painter.drawEllipse(QPointF(cx, cy), radius+14, radius+14)
+        shape = QPainterPath()
+        for index in range(97):
+            angle = index * math.tau / 96
+            ripple = math.sin(angle*3 + self._phase*2) + .55*math.sin(angle*7-self._phase*3)
+            size = radius * (1 + ripple*(.012 + motion*.055))
+            point = QPointF(cx+math.cos(angle)*size, cy+math.sin(angle)*size)
+            shape.moveTo(point) if index == 0 else shape.lineTo(point)
+        shape.closeSubpath()
+        gradient = QRadialGradient(QPointF(cx-radius*.4, cy-radius*.45), radius*1.8)
+        for position, tint in ((0,"#f4fff3"),(.22,"#b7f8dd"),(.48,"#62cabd"),(.76,"#7c8acf"),(1,"#354165")):
+            gradient.setColorAt(position, color(tint))
+        painter.setBrush(gradient); painter.setPen(QPen(color("#ddffed",100),.8)); painter.drawPath(shape)
+        painter.save(); painter.setClipPath(shape); painter.setBrush(Qt.BrushStyle.NoBrush)
+        for index in range(6):
+            y = cy-radius*.75 + index*radius*.3
+            wave = math.sin(self._phase*2+index)*motion*radius*.4
+            path = QPainterPath(QPointF(cx-radius, y))
+            path.cubicTo(QPointF(cx-radius*.4,y-radius*.3+wave), QPointF(cx+radius*.4,y+radius*.35-wave), QPointF(cx+radius,y))
+            painter.setPen(QPen(color("#ecfff4", 45), .65)); painter.drawPath(path)
+        painter.restore()
+        if phase == "thinking":
+            painter.setBrush(Qt.BrushStyle.NoBrush); painter.setPen(QPen(color(MINT,140),1.3))
+            painter.drawArc(QRectF(cx-radius-5,cy-radius-5,2*radius+10,2*radius+10),int(self._phase*140)*16,80*16)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._hits = []
+        body = QRectF(6, 6, self.width()-12, self.height()-12)
+        for spread in (5, 3, 1):
+            painter.setPen(Qt.PenStyle.NoPen); painter.setBrush(QColor(0,0,0,10+spread))
+            painter.drawRoundedRect(body.adjusted(-spread, -spread*.3, spread, spread), 28+spread, 28+spread)
+        gradient = QLinearGradient(body.topLeft(), body.bottomRight())
+        gradient.setColorAt(0, QColor(24,30,38,252)); gradient.setColorAt(1,QColor(13,18,24,252))
+        painter.setBrush(gradient); painter.setPen(QPen(QColor(142,165,178,50),1)); painter.drawRoundedRect(body,27,27)
+        assistant = self._assistant_override or state.snapshot()
+        self._orb(painter,44,39,23,assistant.phase)
+        self._hits.append((QRectF(14,10,60,61),self._toggle_pin,"Pin or collapse Nova"))
+        if self.width() < 360:
+            label = PHASES.get(assistant.phase,"Nova").upper()
+            if len(label)>10: label = "NOVA"
+            text(painter,label,self.width()/2,73,8,MUTED,QFont.Weight.Medium,align="center")
+            return
+        text(painter,"nova",80,36,20,INK,QFont.Weight.DemiBold)
+        label = PHASES.get(assistant.phase,"Ready")
+        model = assistant.model.split(":")[-1].upper() if assistant.model else "LOCAL"
+        text(painter,f"{label}  ·  {model}",81,56,10,MUTED,width=220)
+        text(painter,datetime.now().strftime("%I:%M").lstrip("0"),self.width()-57,36,13,INK,QFont.Weight.Medium,align="right")
+        icon(painter,"more",QRectF(self.width()-44,24,20,20),MUTED)
+        self._hits.append((QRectF(self.width()-49,17,29,31),self.context_menu,"Island settings"))
+        painter.setPen(QPen(QColor(147,167,184,25),1)); painter.drawLine(QPointF(24,77),QPointF(self.width()-24,77))
+        (self._music,self._calendar,self._weather,self._hardware)[self.page](painter)
+        self._navigation(painter)
+
+    def _navigation(self, painter):
+        y = self.height()-39
+        for index, label in enumerate(PAGES):
+            rect = QRectF(22+index*94,y,90,25)
+            if index == self.page:
+                rounded(painter,rect,"#293b3a",10)
+            icon(painter,("music","calendar","weather","system")[index],QRectF(rect.x()+8,y+6,13,13),MINT if index==self.page else MUTED)
+            text(painter,label,rect.x()+27,y+17,10,MINT if index==self.page else MUTED,QFont.Weight.Medium)
+            self._hits.append((rect,lambda value=index:self.set_page(value),"Scroll to change pages"))
+
+    def _music(self, painter):
+        item = self.dashboard.current_media
+        text(painter,"NOW PLAYING",25,103,9,MUTED,QFont.Weight.DemiBold)
+        source = item.app if item else "Players"
+        count = len(self.dashboard.media)
+        rect = QRectF(251,88,139,25)
+        rounded(painter,rect,"#232c34",11)
+        text(painter,f"{source} · {count}",263,105,10,INK,width=104)
+        icon(painter,"down",QRectF(370,95,11,11),MUTED)
+        self._hits.append((rect,self.source_menu,"Choose a player"))
+        art = QRectF(25,121,67,67)
+        rounded(painter,art,"#354a4d",15)
+        key = (item.id,item.title,item.artwork) if item else None
+        if key != self._art_key:
+            self._art_key = key
+            self._art = QImage.fromData(item.artwork) if item and item.artwork else QImage()
+        if not self._art.isNull():
+            painter.save(); clip=QPainterPath(); clip.addRoundedRect(art,15,15); painter.setClipPath(clip)
+            painter.drawImage(art,self._art); painter.restore()
+        else:
+            icon(painter,"music",QRectF(44,140,29,29),MINT)
+        text(painter,item.title if item else "A little room for music",107,143,17,INK,QFont.Weight.DemiBold,width=280)
+        text(painter,item.artist if item else "Start a player to see it here",108,165,12,MUTED,width=278)
+        if not item:
+            text(painter,self.dashboard.media_error or "Windows media players appear automatically",25,212,10,MUTED,width=365)
+            return
+        position = item.position + (time.monotonic()-item.sampled if item.playing else 0)
+        position = min(item.duration,max(0,position)) if item.duration else 0
+        progress = position/item.duration if item.duration else 0
+        rounded(painter,QRectF(25,204,365,3),"#333d48",1.5)
+        if progress:
+            rounded(painter,QRectF(25,204,365*progress,3),MINT,1.5)
+        stamp = lambda seconds:f"{int(seconds)//60}:{int(seconds)%60:02d}"
+        text(painter,stamp(position),25,224,9,MUTED)
+        text(painter,stamp(item.duration),390,224,9,MUTED,align="right")
+        action = lambda name: self.services.send_command(name,item.id) if self.services else None
+        self._button(painter,QRectF(134,225,40,34),lambda:action("previous"),glyph="previous",enabled=item.can_previous,tooltip="Previous track")
+        self._button(painter,QRectF(184,220,46,43),lambda:action("play_pause"),glyph="pause" if item.playing else "play",enabled=item.can_toggle,accent=True,tooltip="Play / pause selected player")
+        self._button(painter,QRectF(240,225,40,34),lambda:action("next"),glyph="next",enabled=item.can_next,tooltip="Next track")
+        if self.dashboard.notice:
+            text(painter,self.dashboard.notice,208,270,9,MUTED,width=350,align="center")
+
+    def _calendar(self, painter):
+        now = date.today()
+        month_index = now.year*12+now.month-1+self.month_offset
+        year, month = month_index//12,month_index%12+1
+        text(painter,f"{calendar.month_name[month]} {year}",25,106,16,INK,QFont.Weight.DemiBold)
+        self._button(painter,QRectF(324,88,29,25),lambda:self._shift_month(-1),glyph="left",tooltip="Previous month")
+        self._button(painter,QRectF(360,88,29,25),lambda:self._shift_month(1),glyph="right",tooltip="Next month")
+        for index, label in enumerate(("M","T","W","T","F","S","S")):
+            text(painter,label,45+index*54,135,9,MUTED,align="center")
+        days = calendar.Calendar(0).monthdatescalendar(year,month)
+        event_days = {item.when.date() for item in self.dashboard.events}
+        for row, week in enumerate(days):
+            for column, day in enumerate(week):
+                x,y=45+column*54,154+row*24
+                if day == self.selected_day:
+                    rounded(painter,QRectF(x-12,y-13,25,23),"#a7edd7",8)
+                elif day == now:
+                    rounded(painter,QRectF(x-12,y-13,25,23),"#263f3a",8)
+                tint = "#152b23" if day==self.selected_day else INK if day.month==month else "#52606b"
+                text(painter,day.day,x,y+3,11,tint,QFont.Weight.DemiBold if day==now else QFont.Weight.Normal,align="center")
+                if day in event_days:
+                    painter.setPen(Qt.PenStyle.NoPen);painter.setBrush(color("#2b7460" if day==self.selected_day else MINT));painter.drawEllipse(QPointF(x,y+7),1.3,1.3)
+                self._hits.append((QRectF(x-20,y-13,40,23),lambda value=day:self._select_day(value),"Select date; double-click to add an event"))
+        painter.setPen(QPen(QColor(147,167,184,25),1));painter.drawLine(QPointF(25,291),QPointF(390,291))
+        events = [item for item in self.dashboard.events if item.when.date()==self.selected_day]
+        summary = f"{events[0].when:%H:%M}  {events[0].title}" if events else f"{self.selected_day:%d %b} · Nothing scheduled"
+        text(painter,summary,25,312,10,INK if events else MUTED,width=322)
+        self._button(painter,QRectF(359,297,29,23),self.add_event,glyph="plus",tooltip="Add local calendar event")
+
+    def _shift_month(self, delta):
+        self.month_offset += delta;self.update()
+
+    def _select_day(self, day):
+        self.selected_day=day;self.update()
+
+    def _weather(self, painter):
+        weather = self.dashboard.weather
+        icon(painter,"location",QRectF(25,91,13,13),MINT)
+        text(painter,weather.location,45,102,11,MUTED,width=270)
+        if not weather.available:
+            icon(painter,"weather",QRectF(180,122,50,50),MINT)
+            text(painter,"Weather, wherever you are",208,199,15,INK,QFont.Weight.Medium,align="center")
+            text(painter,weather.error,208,222,10,MUTED,width=340,align="center")
+            self._button(painter,QRectF(82,238,159,29),self.location_requested.emit,label="Use device location",accent=True)
+            self._button(painter,QRectF(251,238,83,29),self.choose_city,label="Set city")
+            return
+        text(painter,f"{weather.temperature:.0f}°",26,180,63,INK,QFont.Weight.Light)
+        text(painter,weather_label(weather.code),29,204,13,INK,QFont.Weight.Medium)
+        text(painter,f"High {weather.high:.0f}°   Low {weather.low:.0f}°",29,224,10,MUTED)
+        self._weather_art(painter,weather.code,323,157)
+        for index,(label,value) in enumerate((("FEELS LIKE",f"{weather.feels:.0f}°"),("HUMIDITY",f"{weather.humidity:.0f}%"),("WIND",f"{weather.wind:.0f} km/h"))):
+            x=27+index*125
+            text(painter,label,x,247,8,MUTED,QFont.Weight.Medium)
+            text(painter,value,x,265,14,INK,QFont.Weight.Medium)
+        self._hits.append((QRectF(22,87,363,23),self.location_requested.emit,"Refresh device location · Weather by Open-Meteo"))
+
+    def _weather_art(self,painter,code,cx,cy):
+        painter.save()
+        gradient=QRadialGradient(QPointF(cx,cy),49);gradient.setColorAt(0,color("#e6ddb5",45));gradient.setColorAt(1,color("#e6ddb5",0))
+        painter.setBrush(gradient);painter.setPen(Qt.PenStyle.NoPen);painter.drawEllipse(QPointF(cx,cy),49,49)
+        icon(painter,"weather",QRectF(cx-30,cy-30,60,60),"#e9dbb7")
+        if code>=2:
+            cloud=QPainterPath(QPointF(cx-29,cy+28));cloud.cubicTo(cx-55,cy+28,cx-54,cy+2,cx-34,cy+4)
+            cloud.cubicTo(cx-34,cy-19,cx+1,cy-23,cx+6,cy+1);cloud.cubicTo(cx+28,cy-4,cx+32,cy+28,cx+12,cy+28);cloud.closeSubpath()
+            painter.setPen(QPen(color("#b6d3da"),1));painter.setBrush(color("#58737d"));painter.drawPath(cloud)
+        painter.restore()
+
+    def _hardware(self,painter):
+        hardware=self.dashboard.hardware
+        text(painter,"A PULSE ON YOUR PC",25,103,9,MUTED,QFont.Weight.DemiBold)
+        temp=f"GPU {hardware.gpu_temp:.0f}°C" if hardware.gpu_temp is not None else "Live system stats"
+        text(painter,temp,389,103,9,MINT,align="right")
+        ready=hardware.ram_total>0
+        cards=[("CPU",hardware.cpu if ready else None,"Processor load"),
+               ("MEMORY",hardware.ram if ready else None,f"{hardware.ram_used:.1f} / {hardware.ram_total:.0f} GB"),
+               ("GPU",hardware.gpu,"Graphics load"),
+               ("VRAM",100*hardware.vram_used/hardware.vram_total if hardware.vram_total else None,
+                f"{hardware.vram_used:.1f} / {hardware.vram_total:.0f} GB" if hardware.vram_total else "Not reported")]
+        for index,(label,value,detail) in enumerate(cards):
+            x=25+(index%2)*190;y=116+(index//2)*78
+            rounded(painter,QRectF(x,y,177,68),"#202932",14)
+            text(painter,label,x+12,y+18,8,MUTED,QFont.Weight.DemiBold)
+            text(painter,f"{value:.0f}%" if value is not None else "—",x+12,y+43,22,INK,QFont.Weight.Medium)
+            text(painter,detail,x+165,y+40,8,MUTED,align="right",width=99)
+            rounded(painter,QRectF(x+12,y+54,153,3),"#35414c",1.5)
+            if value is not None and value>0:
+                rounded(painter,QRectF(x+12,y+54,153*min(100,value)/100,3),MINT,1.5)
+        fmt=lambda rate:f"{rate/1024**2:.1f} MB/s" if rate>=1024**2 else f"{rate/1024:.0f} KB/s"
+        text(painter,f"↓ {fmt(hardware.download)}     ↑ {fmt(hardware.upload)}",27,280,9,MUTED)
+        text(painter,f"Disk {hardware.disk:.0f}%",389,280,9,MUTED,align="right")
+
+
+def preview(path, page=0, collapsed=False):
+    """Render a deterministic fixture without microphones, network, or media actions."""
+    app=QApplication.instance() or QApplication([])
+    island=Island(preview=True)
+    now=time.monotonic()
+    island.dashboard=Dashboard(media=(MediaItem("brave","Brave","Everything In Its Right Place","Radiohead · Kid A",True,74,251,now,b"",True,True,True),
+        MediaItem("spotify","Spotify","A second player","",False)),selected="brave",
+        hardware=Hardware(cpu=24,ram=43,ram_used=13.8,ram_total=32,gpu=18,vram_used=5.6,vram_total=16,gpu_temp=47,disk=61,download=1_420_000,upload=82_000),
+        weather=Weather(True,"Your location",24,25,61,12,2,27,19,time.time(),""),
+        events=(CalendarItem(datetime.now().replace(hour=18,minute=30),"An evening walk"),))
+    island._assistant_override=state.AssistantView("speaking","qwen3:8b","Here with you",.12)
+    island._level=.55;island._phase=1.5;island.page=page
+    island.set_expanded(not collapsed,animate=False)
+    island.show();app.processEvents();island.timer.stop()
+    island.grab().save(str(path))
+    island.close()
+
+
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--preview",required=True)
+    parser.add_argument("--page",type=int,choices=range(4),default=0)
+    parser.add_argument("--collapsed",action="store_true")
+    args=parser.parse_args()
+    preview(args.preview,args.page,args.collapsed)
