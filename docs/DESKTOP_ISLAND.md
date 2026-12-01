@@ -7,6 +7,8 @@ Launch `run_nova.bat` for the small circular sphere at the top center of your sc
 - All surfaces, artwork, text, meters, menus, and dialogs share the five colors in `nova/ui/theme.py`: shadow grey `#1a1423`, midnight violet `#372549`, mauve shadow `#774c60`, dusty mauve `#b75d69`, and almond silk `#eacdc2`. Text uses almond silk for contrast. Hardware values are 19–24 pixels with 12-pixel labels; input dialogs use 14-pixel text.
 - Scroll down over the island to cycle through Music, Calendar, Weather, and Hardware. Scroll up to go back, or click the bottom navigation icons.
 - The sphere moves with the amplitude of Nova's actual Piper audio. Barge-in clears the speaking state when playback stops.
+- In voice sleep, ambient screen observations and spontaneous spoken nudges are suspended. Only the wake phrase resumes the conversation. Queued screen chatter is discarded; explicit reminders wait until wake-up. AFK replies retain their separate inactivity and contact rules.
+- If a wake-word model is disabled, explicitly saying sleep still works: the speech recognizer ignores everything except a wake phrase such as “hey Nova” or “wake up Nova”; it does not forward sleeping speech to the LLM.
 - Right-click for location settings, hiding, and quitting. The system tray icon can show the island again. Quit waits for the voice loop to finish and preserves Nova's normal memory checkpoint.
 
 ## Music

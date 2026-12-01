@@ -69,6 +69,13 @@ def is_sleep_command(text: str) -> bool:
     return t in _SLEEP_PHRASES
 
 
+def is_wake_command(text: str) -> bool:
+    """Explicit wake-only fallback when a dedicated wake detector is disabled."""
+    t = (text or "").lower().strip().strip(".!?,\"' ")
+    return t in {"nova", "hey nova", "hello nova", "okay nova", "ok nova",
+                 "wake up", "wake up nova", "nova wake up"}
+
+
 # ---------------------------------------------------------------------------
 # Conversation output — clean, consistent, low-noise
 # ---------------------------------------------------------------------------

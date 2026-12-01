@@ -9,7 +9,7 @@ from __future__ import annotations
 import sounddevice as sd
 
 from nova.utils.cli import (
-    print_banner, is_exit_command, is_sleep_command,
+    print_banner, is_exit_command, is_sleep_command, is_wake_command,
     print_you, print_nova, print_status, NovaLine,
 )
 from nova.brain.gpt_llm import ask_gpt_stream, cancel_reply, get_active_model, warm_up_model
@@ -34,21 +34,27 @@ from nova.config import (
 FRAME = 1280  # 80 ms @ 16 kHz — openWakeWord's expected chunk size
 
 
-def _wait_for_wake(detector, monitor=None) -> str:
-    """Block until the wake phrase is heard, or a proactive nudge is queued.
-    Returns 'wake' or 'proactive'."""
+def _wait_for_wake(detector) -> str:
+    """Sleep until the wake phrase or shutdown; queued nudges cannot wake Nova."""
+    from nova.ui import state
+    if detector is None:
+        # No wake model configured: inspect only explicit wake phrases through STT.
+        # No utterance here reaches the LLM, tools, or an active conversation.
+        while not state.stopping():
+            result = listen_and_transcribe(start_timeout_s=1)
+            state.set_phase("sleeping","Say 'wake up Nova'")
+            if is_wake_command(result):
+                return "wake"
+        return "stop"
     detector.reset()
     with sd.InputStream(
         samplerate=SAMPLE_RATE, device=MIC_INDEX, channels=1,
         dtype="int16", blocksize=FRAME,
     ) as stream:
         while True:
-            from nova.ui import state
             if state.stopping():
                 return "stop"
             data, _ = stream.read(FRAME)
-            if monitor is not None and monitor.has_pending():
-                return "proactive"
             if detector.triggered(data[:, 0]):
                 return "wake"
 
@@ -71,6 +77,7 @@ def run_realtime() -> None:
         monitor = ProactiveMonitor(
             activity_hours=PROACTIVE_ACTIVITY_HOURS, ram_alert=PROACTIVE_RAM_ALERT
         )
+        monitor.set_awake(detector is None or START_AWAKE)
         monitor.start()
 
     try:
@@ -83,12 +90,15 @@ def run_realtime() -> None:
 def _conversation(phase1, detector, monitor):
     from nova.ui import state
     from nova.utils import afk
+    awake = detector is None or START_AWAKE
+    if monitor:
+        monitor.set_awake(awake)
+    startup_messages = []
     from nova.utils.session import get_session
     session = get_session()
     offer = session.recovery_offer() if session else ""
     if offer:
-        print_nova(offer)
-        speak(offer)
+        startup_messages.append(offer)
 
     # Once-a-day greeting on the first launch of the day.
     from nova.config import GREET_ON_FIRST_LAUNCH
@@ -96,12 +106,11 @@ def _conversation(phase1, detector, monitor):
         from nova.utils.proactive import first_launch_today, daily_greeting
         if first_launch_today():
             greeting = daily_greeting()
-            print_nova(greeting)
-            speak(greeting)
+            startup_messages.append(greeting)
 
     def _say_proactive() -> None:
         """Deliver queued nudges on the voice worker, never the Qt thread."""
-        if monitor:
+        if awake and monitor:
             for msg in monitor.drain():
                 print_nova(msg)
                 speak(msg)
@@ -116,23 +125,20 @@ def _conversation(phase1, detector, monitor):
     _fit_model(force=True)
 
     # Awake = in an active conversation (listens to every turn, no wake word needed).
-    # Asleep = dormant, waiting for the wake word. With no wake word configured she
-    # is always awake.
+    # Asleep = dormant, waiting for the wake word. Without a configured wake model,
+    # an explicit sleep command uses the wake-only STT fallback.
     # A fresh launch should be ready to use.  Wake-word mode takes over after
     # the normal idle timeout instead of making Nova appear to sleep instantly.
-    awake = detector is None or START_AWAKE
-
     while not state.stopping():
-        if detector and not awake:
+        if not awake:
             state.set_phase("sleeping","Say the wake word")
             print_status("asleep — say the wake word to wake me")
-            wake_result=_wait_for_wake(detector, monitor)
+            wake_result=_wait_for_wake(detector)
             if wake_result=="stop":
                 return
-            if wake_result == "proactive":
-                _say_proactive()      # a nudge came due while sleeping — say it, stay asleep
-                continue
             awake = True
+            if monitor:
+                monitor.set_awake(True)
             # Ollama unloads the model after ~5 idle minutes (about when she dozes
             # off), so start reloading it now, while you're still talking.
             _fit_model(force=True)
@@ -140,6 +146,10 @@ def _conversation(phase1, detector, monitor):
             afk.note_voice_activity()
             speak("Yes?")
 
+        for message in startup_messages:
+            print_nova(message)
+            speak(message)
+        startup_messages.clear()
         _say_proactive()  # deliver any pending nudges before we start listening
 
         # Awake-with-wake-word: time out after SLEEP_AFTER_S of silence and sleep.
@@ -158,6 +168,8 @@ def _conversation(phase1, detector, monitor):
             if detector:
                 print_status("quiet for a while — dozing off")
                 awake = False
+                if monitor:
+                    monitor.set_awake(False)
                 _fit_model(force=True, warm=False)  # give the GPU back
                 afk.on_idle()  # mark AFK (skips if you're watching a video)
             # no detector: just loop — _say_proactive() at the top delivers nudges
@@ -178,9 +190,11 @@ def _conversation(phase1, detector, monitor):
             break
 
         if is_sleep_command(user_input):
+            awake = False
+            if monitor:
+                monitor.set_awake(False)
             speak("Going to sleep. Call me when you need me.")
             print_status("going to sleep")
-            awake = False
             _fit_model(force=True, warm=False)
             continue
 

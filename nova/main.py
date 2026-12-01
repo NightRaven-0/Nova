@@ -1,4 +1,4 @@
-from nova.utils.cli import print_banner, is_exit_command, print_you, print_status, NovaLine
+from nova.utils.cli import print_banner, is_exit_command, is_sleep_command, print_you, print_status, NovaLine
 from nova.stt.recognizer import listen_and_transcribe
 from nova.brain.gpt_llm import ask_gpt_stream, get_active_model
 from nova.tts.speaker import speak, speak_stream
@@ -37,6 +37,15 @@ def _simple_loop():
             from nova.brain import model_ladder
             model_ladder.unload(get_active_model())
             break
+
+        if is_sleep_command(user_input):
+            from nova.realtime import _wait_for_wake
+            speak("Going to sleep. Call me when you need me.")
+            state.set_phase("sleeping","Say 'wake up Nova'")
+            if _wait_for_wake(None) == "stop":
+                break
+            speak("Yes?")
+            continue
 
         line = NovaLine()
         state.set_phase("thinking",user_input)

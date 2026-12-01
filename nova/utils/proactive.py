@@ -145,9 +145,11 @@ class ProactiveMonitor:
         self.interval = interval
         self.activity_secs = activity_hours * 3600
         self.ram_alert = ram_alert
-        self._queue: deque[str] = deque()
+        self._queue: deque[tuple[str, str]] = deque()
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._awake = False
+        self._generation = 0
         self._thread: threading.Thread | None = None
         # per-trigger state
         self._app = None
@@ -170,19 +172,42 @@ class ProactiveMonitor:
     def stop(self) -> None:
         self._stop.set()
 
+    def set_awake(self, awake: bool) -> None:
+        with self._lock:
+            if self._awake == awake:
+                return
+            self._awake = awake
+            self._generation += 1
+            # Keep explicit reminders for wake-up; stale screen/activity chatter
+            # must not be delivered later or survive a sleep/wake round trip.
+            self._queue = deque((msg,kind) for msg,kind in self._queue if kind == "reminder")
+            self._companion_title = None
+            self._companion_changed = time.monotonic()
+            self._companion_last = time.monotonic()
+            self._app = None
+
+    def _active(self, generation=None):
+        with self._lock:
+            return self._awake and not self._stop.is_set() and (generation is None or generation == self._generation)
+
     def has_pending(self) -> bool:
         with self._lock:
             return len(self._queue) > 0
 
     def drain(self) -> list:
         with self._lock:
-            msgs = list(self._queue)
+            if not self._awake:
+                return []
+            msgs = [msg for msg,_ in self._queue]
             self._queue.clear()
         return msgs
 
-    def _emit(self, msg: str) -> None:
+    def _emit(self, msg: str, kind="nudge", generation=None) -> None:
         with self._lock:
-            self._queue.append(msg)
+            if self._stop.is_set() or (generation is not None and generation != self._generation):
+                return
+            if kind == "reminder" or self._awake:
+                self._queue.append((msg,kind))
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval):
@@ -198,6 +223,10 @@ class ProactiveMonitor:
             self._afk_replies.check()
 
     def _check_companion(self):
+        with self._lock:
+            generation = self._generation
+        if not self._active(generation):
+            return
         from nova.config import COMPANION_INTERVAL_S
         from nova.skills.screen import companion_enabled, observe_screen
         from nova.utils.desktop import window_info
@@ -217,16 +246,19 @@ class ProactiveMonitor:
         self._companion_last, self._companion_nudged = now, title
         observation = json.loads(observe_screen({"question":
             "Offer one short, friendly observation about the visible activity, or a useful offer of help. "
-            "Do not read private messages aloud, issue instructions, or claim to do anything."}))
+            "Do not read private messages aloud, issue instructions, or claim to do anything."},
+            should_continue=lambda:self._active(generation)))
         description = observation.get("visual_description", "").strip()
         if description and not self.busy.is_set() and not self._stop.is_set():
-            self._emit(description)
+            self._emit(description,generation=generation)
 
     def _check_reminders(self) -> None:
         for r in _pop_due(time.time()):
-            self._emit(f"Reminder: {r.get('text', 'your reminder')}.")
+            self._emit(f"Reminder: {r.get('text', 'your reminder')}.",kind="reminder")
 
     def _check_activity(self) -> None:
+        if not self._active():
+            return
         app = _app_name(_active_window_title()) or None
         if app != self._app:
             self._app, self._app_since, self._app_nudged = app, time.time(), False
@@ -238,6 +270,8 @@ class ProactiveMonitor:
                        "maybe stretch or grab some water?")
 
     def _check_resources(self) -> None:
+        if not self._active():
+            return
         try:
             import psutil
         except ImportError:
