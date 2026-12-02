@@ -194,7 +194,10 @@ _RULES: List[Tuple[str, Callable]] = [
     (r"(?:change|set|switch)(?: the| my)? (?:light|lights|lighting|rgb)(?: mode| preset| profile)?(?: to)? (?P<light>white|aorus|aurus|aurous|eoris|oris|lights off|off)", _lighting),
     (r"(?:turn|switch|shut)(?: the| my)? lights? (?P<off>off)|(?:turn|switch|shut) (?P<off_first>off)(?: the| my)? lights?|(?P<direct_off>lights off)", _lighting),
     (r"(?:change|set|switch)(?: the| my)? (?P<color>white|aorus|aurus|aurous|eoris|oris)(?: light| lights| lighting| rgb)(?: mode)?", _lighting),
-    (r"(?:(?:change|set|switch|use|select)(?: to)?(?: the| my)? )?(?:(?:light|lights|lighting|rgb)(?: mode)?(?: to)? )?(?:preset|profile)(?: mode)?(?: to)?(?: number)? ?#?(?P<number>1|2|5|one|two|five)", _lighting),
+    (r"(?:(?:change|set|switch|use|select)(?: to)?(?: the| my)? )?(?:(?:light|lights|lighting|rgb)(?: mode)?(?: to)? )?(?:preset|profile)(?: mode)?(?: to)?(?: number)? ?#?(?P<number>1|2|5|one|two|too|five)", _lighting),
+    (r"(?:change|set|switch)(?: the| my)? (?:light|lights|lighting|rgb)(?: mode)? to (?P<number>1|2|5|one|two|five)", _lighting),
+    (r"(?:change|set|switch)(?: the| my)? (?:light|lights|lighting|rgb)(?: mode| preset| profile)?",
+     lambda m, raw: ("Which lighting preset: 1 for white, 2 for aorus, or 5 for lights off?", False)),
     # Modes are local control-plane commands, never dependent on an LLM tool call.
     (r"(?P<mode>work|heavy|smart|everyday|normal|experimental|fast|gaming|automatic|auto|default)(?: mode)?", _set_mode),
     (r"(?P<mode>done gaming|stop gaming|gaming over)|(?:exit|leave|stop) (?P<unused>gaming mode)",
@@ -213,6 +216,9 @@ _RULES: List[Tuple[str, Callable]] = [
     # Model switching is control-plane work: do it directly so it works even
     # when the current model cannot call tools (for example Gemma).
     (r"(?:switch to|use|change to) (?P<model>.+?)(?: model| brain)?", _switch_model),
+    (r"(?:switch|change|set) (?:my |the |your )?(?:model|brain|ai) to (?P<model>.+)", _switch_model),
+    (r"(?P<model>(?:a |the )?(?:bigger|smaller|big|small)) brain", _switch_model),
+    (r"(?P<model>(?:2|4|8|14|35|two|four|eight|fourteen|thirty[ -]five)\s*(?:b|bee|billion)(?: parameters)?)(?: model| brain)?", _switch_model),
     (r"(?:go )?back to (?P<model>automatic|auto|default|ladder)", _switch_model),
     # --- timers & reminders (before "open/start", which would grab "start a timer")
     (rf"(?:(?:set|start) )?(?:a |an )?(?:timer|alarm) for {_NUM} {_UNIT}", _timer),

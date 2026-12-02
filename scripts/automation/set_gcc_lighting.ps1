@@ -1,13 +1,15 @@
 param(
     [Parameter(Mandatory=$true)]
     [ValidateSet('white', 'aorus', 'lights off')][string]$Mode,
-    [string]$GccDirectory = 'C:\Program Files\GIGABYTE\Control Center'
+    [string]$GccDirectory = 'C:\Program Files\GIGABYTE\Control Center',
+    [string]$ResultPath = ''
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $script:stage = 'verify saved presets'
 $script:controls = @()
 $script:backgroundError = $null
+$script:windowInfo = $null
 $window = $null
 $originalHandle = [IntPtr]::Zero
 $wasVisible = $false
@@ -173,6 +175,18 @@ public static class NovaGccNative {
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+ [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+ [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int returned);
+ public static int Elevation(uint processId) {
+  IntPtr process = OpenProcess(0x1000, false, processId), token = IntPtr.Zero;
+  try {
+   if (process == IntPtr.Zero || !OpenProcessToken(process, 8, out token)) return -1;
+   int value, returned;
+   return GetTokenInformation(token, 20, out value, 4, out returned) ? value : -1;
+  } finally { if (token != IntPtr.Zero) CloseHandle(token); if (process != IntPtr.Zero) CloseHandle(process); }
+ }
  public static Entry[] Windows() {
   var result = new List<Entry>();
   EnumWindows((hwnd, extra) => {
@@ -189,6 +203,14 @@ public static class NovaGccNative {
     $script:stage = 'find existing GCC window'
     $window = Find-GccWindow
     if ($null -ne $window) {
+        $gccElevation = [NovaGccNative]::Elevation([uint32]$window.Current.ProcessId)
+        $novaElevation = [NovaGccNative]::Elevation([uint32]$PID)
+        $script:windowInfo = @{name=$window.Current.Name; class=$window.Current.ClassName;
+            process_id=$window.Current.ProcessId; gcc_elevated=$gccElevation; adapter_elevated=$novaElevation}
+        if ($gccElevation -eq 1 -and $novaElevation -eq 0) {
+            $script:stage = 'check GCC privileges'
+            throw 'GCC is running as administrator, but Nova is not. Start Nova as administrator to control its RGB presets.'
+        }
         $hwnd = [IntPtr]$window.Current.NativeWindowHandle
         $uiHandle = $hwnd
         $wasVisible = [NovaGccNative]::IsWindowVisible($hwnd)
@@ -246,6 +268,8 @@ public static class NovaGccNative {
 $diagnostics = @($script:controls | Select-Object -First 180 | ForEach-Object {
     try { @{name=$_.Current.Name; id=$_.Current.AutomationId; class=$_.Current.ClassName; type=$_.Current.ControlType.ProgrammaticName} } catch {}
 })
-@{ok=$success; message=$message; stage=$script:stage; background_error=$script:backgroundError;
-  temporary_ui=$presented; controls=$diagnostics} | ConvertTo-Json -Depth 5 -Compress
+$resultJson = @{ok=$success; message=$message; stage=$script:stage; background_error=$script:backgroundError;
+  temporary_ui=$presented; window=$script:windowInfo; controls=$diagnostics} | ConvertTo-Json -Depth 5 -Compress
+if ($ResultPath) { [IO.File]::WriteAllText($ResultPath, $resultJson, [Text.Encoding]::UTF8) }
+$resultJson
 if (-not $success) { exit 1 }

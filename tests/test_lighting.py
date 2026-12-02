@@ -2,6 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from types import SimpleNamespace
+import base64
+import subprocess
 
 from nova.brain.fastpath import route_command
 from nova.skills.lighting import preset_metadata, set_light_mode, resolve_mode
@@ -22,6 +25,9 @@ class LightingTests(unittest.TestCase):
                    "change light mode to preset number one": "white",
                    "switch to preset number five": "lights off",
                    "preset number five": "lights off"}
+        phrases.update({"change lighting to preset 2": "aorus", "change to preset two": "aorus",
+                        "change to preset one": "white", "select preset two": "aorus",
+                        "preset too": "aorus", "change lighting to two": "aorus"})
         for phrase, mode in phrases.items():
             with self.subTest(phrase=phrase), patch("nova.brain.fastpath.dispatch", return_value="selected") as dispatch:
                 self.assertEqual(route_command(phrase), ("selected", False))
@@ -55,6 +61,56 @@ class LightingTests(unittest.TestCase):
         self.assertEqual(resolve_mode("preset number 1"), "white")
         self.assertEqual(resolve_mode("2"), "aorus")
         self.assertEqual(resolve_mode("profile five"), "lights off")
+
+    @patch("nova.skills.lighting.sys.platform", "win32")
+    @patch("nova.skills.lighting._record_result")
+    @patch("nova.skills.lighting.preset_metadata")
+    def test_adapter_launcher_fits_windows_command_limit(self, metadata, record):
+        result = SimpleNamespace(stdout=b'{"ok":true,"message":"Selected preset 2."}', stderr=b'', returncode=0)
+        with patch("nova.skills.lighting.subprocess.run", return_value=result) as run:
+            self.assertEqual(set_light_mode({"mode": "2"}), "Selected preset 2.")
+        command = run.call_args.args[0]
+        self.assertLess(len(subprocess.list2cmdline(command)), 4000)
+        loader = base64.b64decode(command[-1]).decode("utf-16-le")
+        self.assertIn("ReadAllText", loader)
+        self.assertIn("set_gcc_lighting.ps1", loader)
+        self.assertIn("-Mode 'aorus'", loader)
+
+    @patch("nova.skills.lighting.sys.platform", "win32")
+    @patch("nova.skills.lighting._record_result")
+    @patch("nova.skills.lighting.preset_metadata")
+    def test_launch_failure_preserves_the_real_error(self, metadata, record):
+        with patch("nova.skills.lighting.subprocess.run", side_effect=OSError(206, "command too long")):
+            reply = set_light_mode({"mode": "2"})
+        self.assertIn("command too long", reply)
+        self.assertNotIn("privilege", reply)
+        self.assertFalse(record.call_args.args[1]["ok"])
+
+    @patch("nova.skills.lighting.sys.platform", "win32")
+    @patch("nova.skills.lighting._record_result")
+    @patch("nova.skills.lighting.preset_metadata")
+    def test_verified_privilege_mismatch_requests_only_rgb_elevation(self, metadata, record):
+        result = SimpleNamespace(stdout=b'{"ok":false,"stage":"check GCC privileges","message":"GCC elevated"}', stderr=b'', returncode=1)
+        with patch.dict("os.environ", {"GCC_ALLOW_ELEVATION": "1"}), \
+             patch("nova.skills.lighting.subprocess.run", return_value=result), \
+             patch("nova.skills.lighting._elevated_adapter", return_value={"ok": True, "message": "Selected preset 2."}) as helper:
+            self.assertEqual(set_light_mode({"mode": "2"}), "Selected preset 2.")
+        helper.assert_called_once()
+
+    @patch("nova.skills.lighting.sys.platform", "win32")
+    @patch("nova.skills.lighting._record_result")
+    @patch("nova.skills.lighting.preset_metadata")
+    def test_other_adapter_errors_never_request_elevation(self, metadata, record):
+        result = SimpleNamespace(stdout=b'{"ok":false,"stage":"select RGB preset","message":"No profile"}', stderr=b'', returncode=1)
+        with patch("nova.skills.lighting.subprocess.run", return_value=result), \
+             patch("nova.skills.lighting._elevated_adapter") as helper:
+            self.assertIn("No profile", set_light_mode({"mode": "2"}))
+        helper.assert_not_called()
+
+    def test_unspecified_light_command_asks_for_preset(self):
+        with patch("nova.brain.fastpath.dispatch") as dispatch:
+            self.assertIn("Which lighting preset", route_command("can you change the light")[0])
+            dispatch.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 import re
 import threading
 
-from openai import OpenAI, Timeout
+from openai import OpenAI, Timeout, APITimeoutError
 
 from nova.config import (
     ASSISTANT_NAME,
@@ -23,6 +23,7 @@ from nova.config import (
     FAST_COMMANDS,
     EVERYDAY_MODEL, SMART_MODEL, HEAVY_MODEL, GAMING_MODEL, EXPERIMENTAL_MODEL,
     MODEL_KEEP_ALIVE, USE_SCREEN_CONTEXT,
+    OLLAMA_READ_TIMEOUT_S,
 )
 from nova.brain.tools import TOOLS, dispatch_tool
 from nova.brain.memory import ConversationMemory
@@ -255,9 +256,27 @@ def _is_command(text: str) -> bool:
 # Rather than fail with "Connection error", detect it and start it ourselves.
 # ---------------------------------------------------------------------------
 def _looks_like_conn_error(err) -> bool:
+    if _is_timeout(err):
+        return False
     s = str(err).lower()
     return any(k in s for k in ("connection", "refused", "max retries",
-                                "failed to establish", "connect", "timed out"))
+                                "failed to establish", "connect"))
+
+
+def _is_timeout(err) -> bool:
+    return isinstance(err, (APITimeoutError, TimeoutError)) or any(
+        word in str(err).lower() for word in ("timed out", "timeout"))
+
+
+def _ollama_failure(err, model):
+    if _is_timeout(err):
+        return (f"{model} took too long to respond. It may still be loading or be too slow "
+                "for the available memory. You can say switch to 14B or switch to 8B.")
+    if getattr(err, "status_code", None) == 404:
+        return f"Ollama couldn't find {model}. Say switch to 14B or another installed model."
+    if _looks_like_conn_error(err):
+        return "I couldn't connect to Ollama. Open the Ollama app or run ollama serve."
+    return f"Ollama couldn't run {model}: {err}. You can say switch to 14B or switch to 8B."
 
 
 def _ollama_tags_url() -> str:
@@ -314,7 +333,7 @@ class Brain:
         if LLM_BACKEND == "ollama":
             # Ollama exposes an OpenAI-compatible API; api_key is ignored but required.
             self.client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama", max_retries=0,
-                                 timeout=Timeout(60, connect=3, read=15))
+                                 timeout=Timeout(OLLAMA_READ_TIMEOUT_S, connect=3, read=OLLAMA_READ_TIMEOUT_S))
             self.model = LOCAL_LLM_MODEL
         else:
             self.client = OpenAI(api_key=OPENAI_API_KEY)
@@ -403,21 +422,21 @@ class Brain:
     def ask_stream(self, user_text: str, playback=None):
         """Yield the reply a sentence at a time, as the model writes it. What was
         said (the whole reply, or the part before a barge-in) goes to memory."""
+        # Local controls must work even while an interrupted model request is
+        # still blocked in a cold load. Do not clear that request's cancellation.
+        fast = route_command(user_text) if FAST_COMMANDS else None
+        if fast is not None:
+            reply, remember = fast
+            if remember:
+                turn = self.memory.add_user(user_text)
+                if playback is not None:
+                    playback.turn = turn
+                else:
+                    self.memory.add_assistant(reply, after=turn)
+            yield reply
+            return
         with self._lock:
             self._cancel.clear()
-
-            # Everyday commands skip the LLM entirely: instant, and always executed.
-            fast = route_command(user_text) if FAST_COMMANDS else None
-            if fast is not None:
-                reply, remember = fast
-                if remember:
-                    turn = self.memory.add_user(user_text)
-                    if playback is not None:
-                        playback.turn = turn
-                    else:
-                        self.memory.add_assistant(reply, after=turn)
-                yield reply
-                return
 
             turn = self.memory.add_user(user_text)
             if playback is not None:
@@ -457,8 +476,8 @@ class Brain:
                                 and _looks_like_conn_error(e) and ensure_ollama()):
                             continue
                         if LLM_BACKEND == "ollama":
-                            yield (f"(Brain error: {e}) — couldn't reach Ollama. Open the Ollama "
-                                   f"app or run 'ollama serve', and make sure '{self.model}' is pulled.")
+                            print(f"[brain] {self.model}: {type(e).__name__}: {e}")
+                            yield _ollama_failure(e, self.model)
                         else:
                             yield f"(Brain error: {e})"
                         return
@@ -667,16 +686,18 @@ def warm_up_model() -> None:
 MODEL_ALIASES = {
     "everyday": EVERYDAY_MODEL, "normal": EVERYDAY_MODEL, "8b": EVERYDAY_MODEL,
     "smart": SMART_MODEL, "14b": SMART_MODEL,
-    "heavy": HEAVY_MODEL, "31b": HEAVY_MODEL, "31 b": HEAVY_MODEL,
+    "heavy": HEAVY_MODEL, "35b": HEAVY_MODEL,
+    "4b": GAMING_MODEL,
+    "bigger": HEAVY_MODEL, "a bigger": HEAVY_MODEL,
+    "smaller": EVERYDAY_MODEL, "a smaller": EVERYDAY_MODEL,
     "experimental": EXPERIMENTAL_MODEL, "2b": EXPERIMENTAL_MODEL, "2 b": EXPERIMENTAL_MODEL,
     # the -nova variants are derived models with num_gpu/num_ctx baked in
     # (Ollama's OpenAI endpoint ignores per-request options)
     "qwen 3.6": "qwen3.6-nova:35b-a3b",
-    "medium": "qwen3:14b",
-    "mid": "qwen3:14b",
+    "medium": SMART_MODEL,
+    "mid": SMART_MODEL,
     "qwen 14": "qwen3:14b",
     "qwen 14b": "qwen3:14b",
-    "14b": "qwen3:14b",
     "qwen": "qwen3:8b",
     "qwen 3": "qwen3:8b",
     "qwen three": "qwen3:8b",
@@ -690,6 +711,11 @@ MODEL_ALIASES = {
 def _model_key(value: str) -> str:
     """Comparable spoken/tag form: qwen3:31b-a3b -> qwen 3 31b a3b."""
     value = (value or "").lower()
+    numbers = {"two": "2", "four": "4", "eight": "8", "fourteen": "14", "thirty five": "35"}
+    value = value.replace("-", " ")
+    value = re.sub(r"\b(thirty five|fourteen|eight|four|two)\s*(?=b\b|bee\b|billion\b)",
+                   lambda m: numbers[m.group(1)] + " ", value)
+    value = re.sub(r"\b(?:bee|billion)(?: parameters)?\b", "b", value)
     value = re.sub(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", " ", value)
     return re.sub(r"[^a-z0-9]+", " ", value).strip()
 
@@ -723,6 +749,8 @@ def smallest_installed_model(installed) -> str | None:
 def resolve_model_name(name: str, installed=None) -> str:
     """Resolve an alias or an installed Ollama tag spoken without punctuation."""
     key = _model_key(re.sub(r"\b(?:the|model|brain|one)\b", "", name or ""))
+    if installed and (name or "").strip() in installed:
+        return (name or "").strip()
     if installed and key in {"biggest", "big", "best", "smartest"}:
         largest = _largest_installed_model(installed)
         if largest:

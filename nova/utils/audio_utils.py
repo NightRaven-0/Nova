@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import numpy as np
 import sounddevice as sd
-from nova.config import UTTERANCE_SILENCE_MS
+from collections import deque
+from nova.config import UTTERANCE_SILENCE_MS, MIC_SPEECH_THRESHOLD, MIC_PREROLL_MS
 
 _interrupted_audio = None
 
@@ -32,11 +33,12 @@ def record_utterance(
     samplerate: int = 16000,
     mic_index=None,
     frame_ms: int = 30,
-    silence_threshold: float = 0.012,
+    silence_threshold: float = MIC_SPEECH_THRESHOLD,
     silence_ms: int = UTTERANCE_SILENCE_MS,
     max_seconds: float = 15.0,
     start_timeout_s: float | None = None,
     initial_audio: np.ndarray | None = None,
+    preroll_ms: int = MIC_PREROLL_MS,
 ) -> np.ndarray | None:
     """Record a single spoken utterance using a simple energy VAD.
 
@@ -55,6 +57,8 @@ def record_utterance(
     started = bool(captured)
     silent_run = 0
     waited = 0
+    recent = deque(maxlen=max(1, int(preroll_ms / frame_ms)))
+    captured_samples = sum(part.size for part in captured)
 
     with sd.InputStream(
         samplerate=samplerate,
@@ -72,12 +76,15 @@ def record_utterance(
             level = rms(frame)
 
             if not started:
+                recent.append(frame)
                 if level >= silence_threshold:
                     from nova.utils.afk import note_voice_activity
                     note_voice_activity()
                     state.set_phase("recording")
                     started = True
-                    captured.append(frame)
+                    captured.extend(recent)
+                    captured_samples += sum(part.size for part in recent)
+                    recent.clear()
                 else:
                     waited += 1
                     if start_timeout_frames is not None and waited >= start_timeout_frames:
@@ -85,6 +92,7 @@ def record_utterance(
                 continue
 
             captured.append(frame)
+            captured_samples += frame.size
             if level < silence_threshold:
                 silent_run += 1
                 if silent_run >= silence_frames:
@@ -92,7 +100,7 @@ def record_utterance(
             else:
                 silent_run = 0
 
-            if len(captured) >= max_frames:
+            if captured_samples >= max_frames * frame_len:
                 break
 
     if not captured:

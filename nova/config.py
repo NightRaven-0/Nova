@@ -45,6 +45,7 @@ if TTS_BACKEND == "elevenlabs" and not ELEVENLABS_API_KEY:
 # 127.0.0.1, not "localhost": on Windows localhost resolves to IPv6 ::1 first, but
 # Ollama listens on IPv4 only, so every request waited ~2 s for the fallback.
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")
+OLLAMA_READ_TIMEOUT_S = float(os.getenv("OLLAMA_READ_TIMEOUT_S", "180"))
 LOCAL_LLM_MODEL = os.getenv("LOCAL_LLM_MODEL", "qwen3:8b")
 OPENAI_LLM_MODEL = os.getenv("OPENAI_LLM_MODEL", "gpt-4o-mini")
 
@@ -170,8 +171,10 @@ COMPANION_NUDGES = _env_flag("COMPANION_NUDGES", "1")
 COMPANION_INTERVAL_S = float(os.getenv("COMPANION_INTERVAL_S", "600"))
 BARGE_MIN_MS = int(os.getenv("BARGE_MIN_MS", "160"))
 BARGE_USE_VAD = _env_flag("BARGE_USE_VAD", "1")
-UTTERANCE_SILENCE_MS = int(os.getenv("UTTERANCE_SILENCE_MS", "450"))
-WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "1"))
+UTTERANCE_SILENCE_MS = int(os.getenv("UTTERANCE_SILENCE_MS", "800"))
+MIC_SPEECH_THRESHOLD = float(os.getenv("MIC_SPEECH_THRESHOLD", "0.008"))
+MIC_PREROLL_MS = int(os.getenv("MIC_PREROLL_MS", "600"))
+WHISPER_BEAM_SIZE = int(os.getenv("WHISPER_BEAM_SIZE", "5"))
 AFK_AFTER_S = float(os.getenv("AFK_AFTER_S", "300"))
 AFK_REPLY_CONTACTS = {s.strip().casefold() for s in os.getenv("AFK_REPLY_CONTACTS", "").split(",") if s.strip()}
 AFK_SELF_NAME = os.getenv("AFK_SELF_NAME", "").strip()

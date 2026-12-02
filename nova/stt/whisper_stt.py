@@ -69,7 +69,10 @@ def transcribe_buffer(audio: np.ndarray) -> str:
         audio,
         language="en",
         beam_size=WHISPER_BEAM_SIZE,
+        condition_on_previous_text=False,
+        hotwords="Nova, RGB Fusion, Aorus, preset one, preset two, preset five, Qwen, 2B, 4B, 8B, 14B, 35B",
         vad_filter=True,
+        vad_parameters={"min_silence_duration_ms": 800, "speech_pad_ms": 400},
     )
     return " ".join(seg.text for seg in segments).strip()
 

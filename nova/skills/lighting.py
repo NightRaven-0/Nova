@@ -4,12 +4,13 @@ import base64
 import os
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from nova.skills.registry import skill
 
 PRESETS = {"white": (1, "white"), "aorus": (2, "aorus"), "lights off": (5, "off")}
-ALIASES = {"1": "white", "one": "white", "2": "aorus", "two": "aorus", "5": "lights off", "five": "lights off",
+ALIASES = {"1": "white", "one": "white", "2": "aorus", "two": "aorus", "too": "aorus", "5": "lights off", "five": "lights off",
            "off": "lights off", "aurous": "aorus", "aurus": "aorus", "eoris": "aorus", "oris": "aorus"}
 
 
@@ -52,23 +53,82 @@ def set_light_mode(args):
     try:
         # Run the trusted local adapter as a command block; avoid relying on a
         # machine-specific .ps1 file association or script execution policy.
-        command = "& {\n" + script.read_text(encoding="utf-8") + "\n} -Mode '" + mode + "' -GccDirectory '" + str(directory).replace("'", "''") + "'"
+        # Encode only a small loader. Encoding the entire adapter exceeds
+        # Windows' 32,767-character command-line limit (WinError 206).
+        command = _adapter_command(script, mode, directory)
         encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
         result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
                                 capture_output=True, timeout=35,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        raw = result.stdout.decode("utf-8-sig").strip()
+        raw = result.stdout.decode("utf-8-sig", errors="replace").strip()
         if not raw:
             error = result.stderr.decode("utf-8", errors="replace").strip()[:500]
             _record_result(mode, {"ok": False, "message": error or "The GCC adapter returned no result."})
             return f"GCC lighting failed: {error or 'the adapter returned no result.'}"
-        response = json.loads(raw)
+        # Windows PowerShell can emit incidental host output before our JSON.
+        try:
+            response = json.loads(raw)
+        except json.JSONDecodeError:
+            response = json.loads(raw.splitlines()[-1])
+        if not isinstance(response, dict) or not isinstance(response.get("ok"), bool) or not isinstance(response.get("message"), str):
+            raise ValueError(f"Invalid GCC adapter response: {raw[:500]}")
+        if (not response["ok"] and response.get("stage") == "check GCC privileges"
+                and os.getenv("GCC_ALLOW_ELEVATION", "1").lower() in {"1", "true", "yes", "on"}):
+            response = _elevated_adapter(powershell, script, mode, directory)
         _record_result(mode, response)
-        return response["message"]
+        return response["message"] if response["ok"] else f"GCC lighting failed at {response.get('stage', 'select preset')}: {response['message']}"
     except subprocess.TimeoutExpired:
+        _record_result(mode, {"ok": False, "stage": "adapter timeout", "message": "GCC adapter exceeded 35 seconds."})
         return "GCC didn't finish selecting the preset. Open RGB Fusion and try again; I haven't verified a lighting change."
-    except (OSError, ValueError, KeyError):
-        return "I couldn't control GCC. Open its RGB Fusion page and make sure Nova and GCC have the same Windows privilege level."
+    except (OSError, ValueError, KeyError) as exc:
+        _record_result(mode, {"ok": False, "stage": "run adapter", "message": str(exc)[:1000]})
+        return f"GCC lighting failed: {exc}"
+
+
+def _adapter_command(script, mode, directory):
+    script_path = str(script).replace("'", "''")
+    return ("& ([scriptblock]::Create([IO.File]::ReadAllText('" + script_path
+            + "'))) -Mode '" + mode + "' -GccDirectory '"
+            + str(directory).replace("'", "''") + "'")
+
+
+def _elevated_adapter(powershell, script, mode, directory):
+    """Request UAC for this one RGB operation; install no privileged service/task."""
+    from nova.utils.cli import print_status
+    print_status("GCC needs administrator access. Approve the Windows prompt to select the RGB preset.")
+    with tempfile.TemporaryDirectory(prefix="nova-rgb-") as temporary:
+        result_path = Path(temporary) / "result.json"
+        # Create the handoff as the caller so its ownership/permissions survive
+        # the elevated write and the normal Nova process can read and remove it.
+        result_path.write_text("", encoding="utf-8")
+        # Elevated tokens may not see mapped drives such as the project's Z:.
+        # Stage the trusted adapter on the local drive before requesting UAC.
+        local_script = Path(temporary) / "adapter.ps1"
+        local_script.write_bytes(script.read_bytes())
+        child = _adapter_command(local_script, mode, directory) + " -ResultPath '" + str(result_path).replace("'", "''") + "'"
+        encoded = base64.b64encode(child.encode("utf-16-le")).decode("ascii")
+        executable = str(powershell).replace("'", "''")
+        launcher = (
+            "$ErrorActionPreference='Stop'; "
+            f"$rgbProcess = Start-Process -FilePath '{executable}' -Verb RunAs -WindowStyle Hidden "
+            f"-ArgumentList @('-NoProfile','-NonInteractive','-STA','-EncodedCommand','{encoded}') -PassThru; "
+            "if (-not $rgbProcess.WaitForExit(90000)) { exit 124 }"
+        )
+        encoded_launcher = base64.b64encode(launcher.encode("utf-16-le")).decode("ascii")
+        try:
+            result = subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded_launcher],
+                                    capture_output=True, timeout=100,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "stage": "Windows elevation", "message": "The Windows administrator prompt timed out. Try the preset again and approve it."}
+        raw = result_path.read_text(encoding="utf-8-sig")
+        if raw.strip():
+            response = json.loads(raw)
+            if isinstance(response, dict) and isinstance(response.get("ok"), bool) and isinstance(response.get("message"), str):
+                return response
+            raise ValueError("The elevated RGB helper returned an invalid result.")
+        return {"ok": False, "stage": "Windows elevation", "message":
+                "The RGB helper was not approved or did not finish. Try again and approve the Windows administrator prompt."}
 
 
 def _record_result(mode, response):
