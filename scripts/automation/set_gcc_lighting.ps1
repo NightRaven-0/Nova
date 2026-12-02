@@ -12,6 +12,8 @@ $script:backgroundError = $null
 $script:windowInfo = $null
 $script:gccWindows = @()
 $script:gccProcesses = @()
+$script:controlSnapshot = @()
+$script:rgbNavigation = @()
 $window = $null
 $originalHandle = [IntPtr]::Zero
 $wasVisible = $false
@@ -25,6 +27,10 @@ $message = ''
 function Read-Controls($root) {
     $script:controls = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
                                       [System.Windows.Automation.Condition]::TrueCondition))
+    $script:controlSnapshot = @($script:controls | Select-Object -First 180 | ForEach-Object {
+        try { @{name=$_.Current.Name; id=$_.Current.AutomationId; class=$_.Current.ClassName;
+            type=$_.Current.ControlType.ProgrammaticName; enabled=$_.Current.IsEnabled; offscreen=$_.Current.IsOffscreen} } catch {}
+    })
     return $script:controls
 }
 
@@ -59,22 +65,42 @@ function Find-GccWindow {
 function Find-RgbProfile($root) {
     $controls = @(Read-Controls $root)
     $rgb = @($controls | Where-Object {
-        $_.Current.Name -match '^RGB\s*Fusion$' -or $_.Current.AutomationId -match '^btn_?RGB(Fusion)?$'
-    })
-    if ($rgb.Count -eq 1) {
+        $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and
+        ($_.Current.Name -match '^RGB\s*Fusion$' -or $_.Current.AutomationId -match '^btn_?RGB(Fusion)?$')
+    } | Sort-Object @{Expression={ $_.Current.AutomationId -eq '16' }; Descending=$true})
+    # GCC exposes RGB Fusion in both navigation and device tiles. Both refer
+    # to RGB; prefer its observed navigation ID instead of requiring one match.
+    if ($rgb.Count -ge 1) {
+        $script:rgbNavigation += @{id=$rgb[0].Current.AutomationId; presented=$presented; action='found RGB button'}
         $pattern = $null
         if ($rgb[0].TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
             $pattern.Invoke()
+            $script:rgbNavigation += @{action='invoked RGB button'}
             Start-Sleep -Milliseconds 250
         } elseif ($rgb[0].TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
             $pattern.Select()
             Start-Sleep -Milliseconds 250
         }
         $controls = @(Read-Controls $root)
+        # Some GCC builds wire the page to mouse events rather than Invoke.
+        # Use the observed RGB button's clickable point only after showing GCC.
+        $profileControls = @($controls | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox })
+        if (-not $profileControls.Count -and $presented) {
+            $script:stage = 'open RGB Fusion page'
+            try {
+                $point = $rgb[0].GetClickablePoint()
+                if ([NovaGccNative]::ClickRgbPoint([IntPtr]$root.Current.NativeWindowHandle, [int]$point.X, [int]$point.Y)) {
+                    $script:rgbNavigation += @{action='clicked RGB button'; x=$point.X; y=$point.Y}
+                    Start-Sleep -Milliseconds 700
+                    $controls = @(Read-Controls $root)
+                }
+            } catch { $script:rgbNavigation += @{action='RGB click unavailable'; error=$_.Exception.Message} }
+        }
     }
     $script:stage = 'find RGB profile selector'
     $combos = @($controls | Where-Object {
-        if ($_.Current.ControlType -ne [System.Windows.Automation.ControlType]::ComboBox) { return $false }
+        if ($_.Current.ControlType -ne [System.Windows.Automation.ControlType]::ComboBox -or
+            -not $_.Current.IsEnabled -or $_.Current.IsOffscreen) { return $false }
         $parent = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($_)
         $_.Current.AutomationId -match 'profile|profcombo' -or $_.Current.Name -match '^profile' -or
             ($null -ne $parent -and $parent.Current.ClassName -match 'ucProfileComboBox|profcombo')
@@ -182,6 +208,22 @@ public static class NovaGccNative {
  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+ [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
+ [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
+ [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+ [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+ [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+ public static bool ClickRgbPoint(IntPtr hwnd, int x, int y) {
+  if (GetForegroundWindow() != hwnd) return false;
+  uint target, actual; GetWindowThreadProcessId(hwnd, out target);
+  GetWindowThreadProcessId(WindowFromPoint(new Point {X=x, Y=y}), out actual);
+  if (target != actual) return false;
+  Point previous; GetCursorPos(out previous);
+  if (!SetCursorPos(x,y)) return false;
+  try { mouse_event(2,0,0,0,UIntPtr.Zero); mouse_event(4,0,0,0,UIntPtr.Zero); }
+  finally { SetCursorPos(previous.X,previous.Y); }
+  return true;
+ }
  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
@@ -212,7 +254,7 @@ public static class NovaGccNative {
     if ($null -ne $window) {
         $gccElevation = [NovaGccNative]::Elevation([uint32]$window.Current.ProcessId)
         $novaElevation = [NovaGccNative]::Elevation([uint32]$PID)
-        $script:windowInfo = @{name=$window.Current.Name; class=$window.Current.ClassName;
+        $script:windowInfo = @{name=$window.Current.Name; class=$window.Current.ClassName; hwnd=$window.Current.NativeWindowHandle;
             process_id=$window.Current.ProcessId; gcc_elevated=$gccElevation; adapter_elevated=$novaElevation}
         if ($gccElevation -eq 1 -and $novaElevation -eq 0) {
             $script:stage = 'check GCC privileges'
@@ -272,12 +314,11 @@ public static class NovaGccNative {
         }
     }
 }
-$diagnostics = @($script:controls | Select-Object -First 180 | ForEach-Object {
-    try { @{name=$_.Current.Name; id=$_.Current.AutomationId; class=$_.Current.ClassName; type=$_.Current.ControlType.ProgrammaticName} } catch {}
-})
+$diagnostics = $script:controlSnapshot
 $resultJson = @{ok=$success; message=$message; stage=$script:stage; background_error=$script:backgroundError;
   temporary_ui=$presented; window=$script:windowInfo; controls=$diagnostics; gcc_windows=$script:gccWindows;
-  gcc_processes=$script:gccProcesses; adapter_session=(Get-Process -Id $PID).SessionId} | ConvertTo-Json -Depth 5 -Compress
+  gcc_processes=$script:gccProcesses; rgb_navigation=$script:rgbNavigation;
+  adapter_session=(Get-Process -Id $PID).SessionId} | ConvertTo-Json -Depth 5 -Compress
 if ($ResultPath) { [IO.File]::WriteAllText($ResultPath, $resultJson, [Text.Encoding]::UTF8) }
 $resultJson
 if (-not $success) { exit 1 }
