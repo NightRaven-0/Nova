@@ -56,7 +56,8 @@ that dropped old APIs, or from Linux-only assumptions in upstream tooling.
 - **GCC runs elevated** — the adapter checks the actual token elevation of both processes.
   If GCC is elevated and Nova is not, Nova requests UAC for a separate, temporary RGB helper.
   Approve the Windows prompt. Set `GCC_ALLOW_ELEVATION=0` to disable it. The helper selects
-  saved RGB profiles only, verifies GCC's active selection, and restores the window state.
+  saved RGB profiles only, verifies GCC's active selection, and minimizes GCC after success.
+  If selection fails, it restores the previous window state.
   No persistent task or service is installed. Its script and result are staged on the local
   temporary drive, since elevated tokens may not see the project's mapped drive.
 

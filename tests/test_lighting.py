@@ -16,6 +16,12 @@ from nova.skills.lighting import preset_metadata, set_light_mode, resolve_mode, 
 class LightingTests(unittest.TestCase):
     def test_voice_phrases_skip_the_llm(self):
         phrases = {"Nova, change light mode to white": "white",
+                   "preset 1": "white",
+                   "preset 2": "aorus",
+                   "preset 5": "lights off",
+                   "preset one": "white",
+                   "preset two": "aorus",
+                   "preset five": "lights off",
                    "change light mode to aorus": "aorus",
                    "change light mode to lights off": "lights off",
                    "lights off": "lights off",
@@ -155,7 +161,7 @@ Invoke-Expression $definition.Extent.Text
 $item=[pscustomobject]@{Current=[pscustomobject]@{Name='Gigabyte.IC.Profile.ICFileInfoIndex'}}
 $item | Add-Member ScriptMethod FindAll {
     param($scope,$condition)
-    @([pscustomobject]@{Current=[pscustomobject]@{Name='2'}}, [pscustomobject]@{Current=[pscustomobject]@{Name='aorus'}})
+    @([pscustomobject]@{Current=[pscustomobject]@{Name='2'}}, [pscustomobject]@{Current=[pscustomobject]@{Name='aorus'}}, [pscustomobject]@{Current=[pscustomobject]@{Name='R'}})
 }
 if ((Profile-Name $item) -ne 'aorus') { throw 'Profile text was not extracted from GCC data item.' }
 $named=[pscustomobject]@{Current=[pscustomobject]@{Name='Preset 1: white'}}

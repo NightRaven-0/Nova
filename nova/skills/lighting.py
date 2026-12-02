@@ -33,9 +33,9 @@ def preset_metadata(directory, mode):
     return {"number": number, "name": label, "key": number - 1}
 
 
-@skill(name="set_light_mode", description="Change PC lighting through GIGABYTE Control Center: white is preset 1, aorus preset 2, lights off is preset 5 named off. Selects saved RGB profiles only.",
+@skill(name="set_light_mode", description="Change PC lighting through GIGABYTE Control Center using verified saved RGB presets: preset 1 is white, preset 2 is aorus, preset 5 is off. Selects saved RGB profiles only, verifies the active preset, then minimizes GCC automatically. May request Windows UAC approval if GCC runs as administrator.",
        parameters={"type": "object", "properties": {"mode": {"type": "string", "enum": ["white", "aorus", "lights off"]}}, "required": ["mode"]},
-       examples=["change light mode to white", "change light mode to aorus", "lights off"])
+       examples=["preset 1", "preset 2", "preset 5", "change light mode to white", "change light mode to aorus", "lights off"])
 def set_light_mode(args):
     mode = resolve_mode(args.get("mode") or args.get("preset"))
     if mode not in PRESETS:

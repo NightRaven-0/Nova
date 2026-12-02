@@ -23,6 +23,7 @@ $presented = $false
 $launched = $false
 $uiHandle = [IntPtr]::Zero
 $success = $false
+$windowMinimized = $false
 $message = ''
 
 function Read-Controls($root) {
@@ -44,6 +45,11 @@ function Profile-Name($item) {
             [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
                 [System.Windows.Automation.ControlType]::Text))
+        # Rows also contain an "R" rename glyph. Match the actual label
+        # independently instead of joining it into a false name like "aorus r".
+        $labels = @($texts | ForEach-Object { $_.Current.Name.Trim().ToLowerInvariant() } |
+            Where-Object { $_ -in @('white','aorus','off') } | Select-Object -Unique)
+        if ($labels.Count -eq 1) { return $labels[0] }
         $name = ($texts | ForEach-Object { $_.Current.Name }) -join ' '
     }
     return (($name -replace '^\s*(?:(?:Profile|Preset)\s*)?\d+\s*[:.\-]?\s*', '').Trim().ToLowerInvariant())
@@ -284,20 +290,29 @@ public static class NovaGccNative {
 } finally {
     if (($presented -or $launched) -and $uiHandle -ne [IntPtr]::Zero) {
         $hwnd = $uiHandle
-        if ($wasMinimized) {
+        if ($success) {
+            [NovaGccNative]::ShowWindowAsync($hwnd, 6) | Out-Null
+            $minimizeDeadline = [DateTime]::UtcNow.AddSeconds(2)
+            do {
+                $windowMinimized = [NovaGccNative]::IsIconic($hwnd) -or -not [NovaGccNative]::IsWindowVisible($hwnd)
+                if (-not $windowMinimized) { Start-Sleep -Milliseconds 100 }
+            } until ($windowMinimized -or [DateTime]::UtcNow -ge $minimizeDeadline)
+            if ($windowMinimized) { $message += ' GCC minimized.' }
+            else { $message += " GCC didn't confirm minimizing its window." }
+        } elseif ($wasMinimized) {
             [NovaGccNative]::ShowWindowAsync($hwnd, 6) | Out-Null
         } elseif (-not $wasVisible) {
             # Normal window close, returning GCC to its usual tray behavior.
             [NovaGccNative]::PostMessage($hwnd, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         }
-        if ($originalHandle -ne [IntPtr]::Zero) {
+        if ($originalHandle -ne [IntPtr]::Zero -and $originalHandle -ne $hwnd) {
             [NovaGccNative]::SetForegroundWindow($originalHandle) | Out-Null
         }
     }
 }
 $diagnostics = $script:controlSnapshot
 $resultJson = @{ok=$success; message=$message; stage=$script:stage; background_error=$script:backgroundError;
-  temporary_ui=$presented; window=$script:windowInfo; controls=$diagnostics; gcc_windows=$script:gccWindows;
+  temporary_ui=$presented; window_minimized=$windowMinimized; window=$script:windowInfo; controls=$diagnostics; gcc_windows=$script:gccWindows;
   gcc_processes=$script:gccProcesses; rgb_navigation=$script:rgbNavigation; profiles=$script:profileDiagnostics;
   adapter_session=(Get-Process -Id $PID).SessionId} | ConvertTo-Json -Depth 5 -Compress
 if ($ResultPath) { [IO.File]::WriteAllText($ResultPath, $resultJson, [Text.Encoding]::UTF8) }

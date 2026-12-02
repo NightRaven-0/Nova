@@ -68,10 +68,11 @@ notes in the troubleshooting guide. Nova reports the actual model tag when switc
   files are never executed automatically.
 - **Lighting:** `change light mode to white`, `change light mode to aorus`, or `lights off`
   select GCC presets 1, 2, and 5 (`off`). The adapter verifies saved preset names/numbers and
-  targets an identifiable RGB Fusion profile selector. Live GCC UI validation is pending;
-  if its controls are unavailable, Nova reports that instead of claiming a lighting change.
+  targets GCC's RGB Fusion profile selector and confirms the active saved profile before
+  reporting success. Presets 1 (white), 2 (aorus), and 5 (off) have been verified live.
 - **Numbered lighting commands:** `switch preset to number 1`, `preset number two`, and
-  `turn off the lights` also execute directly. The latest GCC result and control diagnostics
+  `turn off the lights` also execute directly. Simply saying `preset 1`, `preset 2`, or
+  `preset 5` selects white, aorus, or off. The latest GCC result and control diagnostics
   are saved in `data/lighting-last-result.json`.
 - **Window controls:** `minimize brave`, `restore steam`, `close discord`, or
   `maximize task manager` / `minimize this window`. Opening an already-open app brings its
@@ -79,12 +80,12 @@ notes in the troubleshooting guide. Nova reports the actual model tag when switc
   resulting window state before reporting success. Closing requests normal window closure and preserves save prompts;
   it does not force-kill an app or guarantee that a tray app quits its background process.
 
-GCC lighting first tries its existing window without forcing keyboard focus. If it needs
-visible UI, Nova temporarily shows GCC, selects the preset, and closes the window it opened
-or restores its previous minimized state. An already-visible GCC window stays open.
+GCC lighting uses GCC's own launcher to restore its tray view, selects and verifies the
+requested preset, then minimizes GCC automatically. If selection fails, it restores the previous window state.
 If GCC runs as administrator, Nova requests a Windows UAC prompt for a separate RGB helper.
 Approve that prompt to select the preset. `GCC_ALLOW_ELEVATION=0` disables this helper.
 The helper is staged locally because elevated Windows processes may not see mapped drives.
+
 - **Existing skills:** apps/sites, media/volume, notes, dictation, reminders, system stats,
   and confirmed PC sleep/shutdown/restart remain available.
 
