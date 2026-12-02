@@ -125,7 +125,26 @@ def _set_mode(m, _raw) -> Reply:
 
 def _confirm_power(m, _raw) -> Reply:
     from nova.skills.system import confirm_power_action
-    return confirm_power_action(m.group("action")), False
+    action = m.groupdict().get("action")
+    if action == "shut down":
+        action = "shutdown"
+    return confirm_power_action(action, m.groupdict().get("code") or ""), False
+
+
+def _request_power(m, raw) -> Reply:
+    action = m.group("action")
+    action = {"shut down": "shutdown", "reboot": "restart", "turn off": "shutdown", "power off": "shutdown",
+              "shut": "shutdown", "power": "shutdown", "turn": "shutdown"}.get(action, action)
+    # Normalization removes courtesy endings including 'now'; preserve its
+    # meaning for power commands from the original utterance.
+    immediate = bool(m.groupdict().get("now")) or bool(re.search(
+        r"\b(?:now|immediately|right away)(?:\s+(?:please|nova|for me|thanks|thank you))*[.!?]*$", raw, re.I))
+    return _say("power_control", {"action": action, "now": immediate}), False
+
+
+def _power_timer(m, _raw) -> Reply:
+    action = {"shut down": "shutdown", "reboot": "restart"}.get(m.group("action"), m.group("action"))
+    return _say("power_control", {"action": action, "delay_seconds": _minutes(m) * 60}), False
 
 
 def _has_recovery():
@@ -191,6 +210,17 @@ _TIME = (
 )
 
 _RULES: List[Tuple[str, Callable]] = [
+    # Explicit PC power commands never depend on model narration or tool use.
+    (r"(?:put|set|send)(?: (?:my|the))? (?:pc|computer|laptop|system)(?: to| into| in)? sleep(?: mode)?"
+     r"|sleep(?: (?:my|the))? (?:pc|computer|laptop|system)|suspend(?: (?:my|the))? (?:pc|computer|laptop|system)",
+     _skill("power_control", {"action": "sleep"})),
+    (rf"(?P<action>shutdown|shut down|restart|reboot)(?: (?:my|the) (?:pc|computer|laptop|system))? (?:in|after) {_NUM} {_UNIT}", _power_timer),
+    (rf"set (?:a |the )?(?P<action>shutdown|restart) timer (?:for|to) {_NUM} {_UNIT}", _power_timer),
+    (r"(?P<action>shutdown|shut down|restart|reboot|power off|turn off)(?: (?:my|the))?(?: (?:pc|computer|laptop|system))?(?: (?P<now>now|immediately|right away))?", _request_power),
+    (r"(?P<action>shut|power|turn)(?: (?:my|the))? (?:pc|computer|laptop|system) (?:down|off)(?: (?P<now>now|immediately|right away))?", _request_power),
+    (r"(?:cancel|abort)(?: (?:my|the))?(?: (?:shutdown(?: timer)?|restart|sleep|power action))?", _skill("power_control", {"action": "cancel"})),
+    (r"(?:power status|shutdown status|shutdown timer|how long (?:until|till) (?:shutdown|restart))", _skill("power_control", {"action": "status"})),
+    (r"confirm(?: (?P<action>sleep|shutdown|shut down|restart))?(?: (?P<code>[\w\s]+))?", _confirm_power),
     (r"(?:change|set|switch)(?: the| my)? (?:light|lights|lighting|rgb)(?: mode| preset| profile)?(?: to)? (?P<light>white|aorus|aurus|aurous|eoris|oris|lights off|off)", _lighting),
     (r"(?:turn|switch|shut)(?: the| my)? lights? (?P<off>off)|(?:turn|switch|shut) (?P<off_first>off)(?: the| my)? lights?|(?P<direct_off>lights off)", _lighting),
     (r"(?:change|set|switch)(?: the| my)? (?P<color>white|aorus|aurus|aurous|eoris|oris)(?: light| lights| lighting| rgb)(?: mode)?", _lighting),
@@ -261,7 +291,6 @@ _RULES: List[Tuple[str, Callable]] = [
      _skill("power_control", {"action": "cancel"})),
     (r"(?:put )?(?:my |the )?(?:pc|computer|laptop|system)? ?to sleep|sleep (?:my |the )?(?:pc|computer|laptop|system)",
      _skill("power_control", {"action": "sleep"})),
-    (r"confirm (?P<action>sleep|shutdown|restart)", _confirm_power),
     # --- open apps & sites (last: only fires if the target really resolves)
     (r"(?:open|launch|start|run|pull up|bring up|fire up) (?P<target>.+)", _open),
 ]

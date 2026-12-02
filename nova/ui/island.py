@@ -207,6 +207,8 @@ class Island(QWidget):
     def _tick(self):
         now = time.monotonic()
         view = self._assistant_override or state.snapshot()
+        if view.power_action and not self.expanded:
+            self.set_expanded(True)
         desired = min(1, view.level * 6)
         self._level += (desired - self._level) * (.45 if desired > self._level else .16)
         self._phase += min(.1, now - self._last_tick) * (1.8 if view.phase == "speaking" else .6)
@@ -225,7 +227,7 @@ class Island(QWidget):
         super().leaveEvent(event)
 
     def _auto_collapse(self):
-        if not self.pinned and not self._menu_open and not self.underMouse():
+        if not self.pinned and not self._menu_open and not self.underMouse() and not state.snapshot().power_action:
             self.set_expanded(False)
 
     def wheelEvent(self, event):
@@ -422,14 +424,27 @@ class Island(QWidget):
         self._hits.append((QRectF(14,10,60,61),self._toggle_pin,"Pin or collapse Nova"))
         if width < 700:
             return
-        text(painter,"nova",80,40,20,INK,QFont.Weight.DemiBold)
+        title = assistant.power_action.title() if assistant.power_phase == "confirmation" else "nova"
+        text(painter,title,80,40,20,INK,QFont.Weight.DemiBold)
         label = PHASES.get(assistant.phase,"Ready")
+        if assistant.power_action:
+            if assistant.power_phase == "confirmation":
+                label = f"Code {assistant.power_code}"
+            elif assistant.power_phase == "executing":
+                label = f"{assistant.power_action.title()} now"
+            else:
+                remaining = max(0, math.ceil(assistant.power_deadline-time.monotonic()))
+                label = f"{assistant.power_action.title()} {remaining//60}:{remaining%60:02d}"
         model = assistant.model.split(":")[-1].upper() if assistant.model else "LOCAL"
         text(painter,label,81,59,12,MUTED,width=106)
         text(painter,model,168,111,12,MINT,QFont.Weight.Medium,align="right")
         text(painter,datetime.now().strftime("%I:%M").lstrip("0"),25,111,13,INK,QFont.Weight.Medium)
-        icon(painter,"more",QRectF(155,73,20,20),MUTED)
-        self._hits.append((QRectF(148,67,35,29),self.context_menu,"Island settings"))
+        if assistant.power_action:
+            from nova.utils.power import controller as power
+            self._button(painter,QRectF(80,75,108,27),power.cancel,"Cancel power",enabled=assistant.power_phase!="executing")
+        else:
+            icon(painter,"more",QRectF(155,73,20,20),MUTED)
+            self._hits.append((QRectF(148,67,35,29),self.context_menu,"Island settings"))
         painter.setPen(QPen(color(MAUVE),1))
         painter.drawLine(QPointF(199,22),QPointF(199,116))
         (self._music,self._calendar,self._weather,self._hardware)[self.page](painter)

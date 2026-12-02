@@ -8,50 +8,21 @@ from datetime import datetime
 from nova.skills.registry import skill
 
 
-_PENDING_POWER_ACTION = None
-_CONFIRM_WINDOW_S = 15.0
-
-
-def _request_confirmation(action: str) -> str:
-    """Require a second, separate utterance for consequential power actions."""
-    global _PENDING_POWER_ACTION
-    _PENDING_POWER_ACTION = (action, time.monotonic() + _CONFIRM_WINDOW_S)
-    return f"To confirm, say 'confirm {action}' within {_CONFIRM_WINDOW_S:.0f} seconds."
-
-
-def confirm_power_action(action: str) -> str:
+def confirm_power_action(action: str = None, code: str = "") -> str:
     """Execute a pending action; only the deterministic voice router calls this."""
-    global _PENDING_POWER_ACTION
-    pending = _PENDING_POWER_ACTION
-    _PENDING_POWER_ACTION = None
-    if not pending or pending[0] != action or time.monotonic() > pending[1]:
-        return "There is no active power request to confirm."
-    from nova.brain.gpt_llm import flush_memory
-    from nova.utils.session import get_session
-    flush_memory()
-    if get_session():
-        get_session().checkpoint()
-        get_session().event("power_requested", action=action)
-    if action == "sleep":
-        import ctypes
-        ctypes.WinDLL("powrprof.dll").SetSuspendState(False, True, False)
-        return "Putting the PC to sleep."
-    if action == "shutdown":
-        os.system("shutdown /s /t 15")
-        return "Shutting down in 15 seconds. Say cancel to stop."
-    if action == "restart":
-        os.system("shutdown /r /t 15")
-        return "Restarting in 15 seconds. Say cancel to stop."
-    return "That power action is not available."
+    from nova.utils.power import controller
+    return controller.confirm(action, code)
 
 
 @skill(
     name="power_control",
-    description="Control system power on Windows. Use only when the user clearly asks.",
+    description="Request Windows sleep, shutdown, or restart only on an explicit user request. Requires a separately spoken one-time four-digit confirmation code. Shutdown/restart then wait 60 seconds unless the user explicitly says now. Cancellation is immediate. Never confirm on the user's behalf.",
     parameters={
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["shutdown", "restart", "sleep", "lock", "cancel"]}
+            "action": {"type": "string", "enum": ["shutdown", "restart", "sleep", "lock", "cancel", "status"]},
+            "now": {"type": "boolean", "description": "Skip the countdown only when the user explicitly says now; confirmation is still required."},
+            "delay_seconds": {"type": "number", "description": "An explicitly requested shutdown/restart timer in seconds. Default 60."}
         },
         "required": ["action"],
     },
@@ -62,15 +33,29 @@ def power_control(args: dict) -> str:
     if not sys.platform.startswith("win"):
         return "Power control is only set up for Windows right now."
     if action in ("shutdown", "restart", "sleep"):
-        return _request_confirmation(action)
+        from nova.utils.power import controller
+        delay = args.get("delay_seconds")
+        if delay is not None:
+            try:
+                delay = float(delay)
+                if not 1 <= delay <= 86400:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                return "Choose a shutdown timer between 1 second and 24 hours, or say shutdown now."
+        return controller.request(action, immediate=args.get("now") is True, delay_s=delay)
     if action == "lock":
-        os.system("rundll32.exe user32.dll,LockWorkStation")
-        return "Locking the PC."
+        from nova.utils.windows_power import execute
+        try:
+            execute("lock")
+            return "Locking the PC."
+        except OSError as exc:
+            return f"Windows couldn't lock the PC: {exc}"
     if action in ("cancel", "abort"):
-        global _PENDING_POWER_ACTION
-        _PENDING_POWER_ACTION = None
-        os.system("shutdown /a")
-        return "Cancelled the pending power action."
+        from nova.utils.power import controller
+        return controller.cancel()
+    if action == "status":
+        from nova.utils.power import controller
+        return controller.status()
     return f"Unknown power action: {action}"
 
 

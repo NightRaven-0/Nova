@@ -62,6 +62,8 @@ class SessionJournal:
         self.state = {"version": 1, "pid": os.getpid(), "process_started": psutil.Process().create_time(),
                       "started": time.time(), "clean_exit": False, "windows": [],
                       "recovery": self.previous}
+        from nova.utils.elevation import is_admin
+        self.state["elevated"] = is_admin()
         self.checkpoint()
         self.event("started", unclean_previous=bool(self.previous))
         self._thread = threading.Thread(target=self._run, name="nova-session", daemon=True)

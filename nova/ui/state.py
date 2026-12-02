@@ -12,6 +12,7 @@ _lock = threading.Lock()
 _levels = deque([(0.0, 0.0)], maxlen=1)
 _speech = deque([False], maxlen=1)
 _stop = threading.Event()
+_power = ("", "", "", 0)
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,10 @@ class AssistantView:
     caption: str
     level: float
     error: str = ""
+    power_action: str = ""
+    power_phase: str = ""
+    power_code: str = ""
+    power_deadline: float = 0
 
 
 def set_phase(phase, caption=None):
@@ -35,6 +40,12 @@ def set_model(model):
     global _model
     with _lock:
         _model = model
+
+
+def set_power(action="", phase="", code="", deadline=0):
+    global _power
+    with _lock:
+        _power = (action, phase, code, deadline)
 
 
 def set_caption(text):
@@ -57,7 +68,7 @@ def snapshot():
     stamp, level = _levels[-1]
     with _lock:
         phase = "speaking" if _speech[-1] else _phase
-        return AssistantView(phase, _model, _caption, level if time.monotonic() - stamp < .3 else 0.0, _error)
+        return AssistantView(phase, _model, _caption, level if time.monotonic() - stamp < .3 else 0.0, _error, *_power)
 
 
 def request_stop():
@@ -71,5 +82,6 @@ def stopping():
 
 def reset():
     _stop.clear()
+    set_power()
     speech_finished()
     set_phase("starting", "Waking up")

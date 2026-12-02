@@ -16,6 +16,7 @@ def project_path(value):
 # Assistant identity
 # ---------------------------------------------------------------------------
 ASSISTANT_NAME = "Nova"  # Natural-language Oriented Voice Assistant
+NOVA_START_AS_ADMIN = str(os.getenv("NOVA_START_AS_ADMIN", "1")).lower() in {"1", "true", "yes", "on"}
 
 # ---------------------------------------------------------------------------
 # Backend selection  (the main "offline vs cloud" control)

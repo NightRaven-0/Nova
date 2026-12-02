@@ -4,6 +4,7 @@ def main():
     parser = argparse.ArgumentParser(description="Nova — local voice companion")
     parser.add_argument("--check", action="store_true", help="check imports and paths without opening audio devices")
     parser.add_argument("--no-overlay", action="store_true", help="run the voice companion in the console")
+    parser.add_argument("--no-admin", action="store_true", help="run without the startup administrator request")
     args = parser.parse_args()
     if args.check:
         from nova.config import PROJECT_ROOT, MEMORY_PATH, PIPER_MODEL_PATH, USE_MODEL_LADDER, LOCAL_LLM_MODEL
@@ -15,6 +16,18 @@ def main():
         print(f"Registered skills: {len(skills.all_skills())}")
         return
     import sys
+    from nova.config import PROJECT_ROOT, NOVA_START_AS_ADMIN
+    from nova.utils.elevation import elevate_on_start
+    try:
+        if elevate_on_start(PROJECT_ROOT, sys.argv[1:], enabled=NOVA_START_AS_ADMIN):
+            return
+    except OSError as exc:
+        if sys.stderr is not None:
+            print(f"Nova couldn't obtain startup administrator access: {exc}", file=sys.stderr)
+        else:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, f"Nova couldn't obtain administrator access.\n{exc}", "Nova startup", 0x10)
+        return
     if sys.stdout is None or sys.stderr is None:
         from nova.config import PROJECT_ROOT
         path=PROJECT_ROOT/"logs"/"nova-console.log"

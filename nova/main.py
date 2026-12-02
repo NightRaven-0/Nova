@@ -17,8 +17,12 @@ def _simple_loop():
 
     from nova.ui import state
     while not state.stopping():
+        from nova.utils.power import controller as power
+        for notice in power.drain_notices():
+            print_status(notice)
+            speak(notice)
         state.set_phase("listening", "I'm listening")
-        raw_text = listen_and_transcribe()
+        raw_text = listen_and_transcribe(start_timeout_s=1) if power.needs_polling() else listen_and_transcribe()
         if not raw_text:
             continue
 
@@ -32,6 +36,7 @@ def _simple_loop():
         print_you(user_input)
 
         if is_exit_command(user_input):
+            power.cancel()
             speak("Goodbye!")
             print_status("goodbye")
             from nova.brain import model_ladder
@@ -120,6 +125,8 @@ def main(overlay=True):
     except KeyboardInterrupt:
         clean, reason = True, "keyboard interrupt"
     finally:
+        from nova.utils.power import controller as power
+        power.cancel()
         cancel_reply()
         session.close(clean=clean, reason=reason)
         signal.signal(signal.SIGTERM, old_term)

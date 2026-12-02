@@ -130,6 +130,10 @@ def _conversation(phase1, detector, monitor):
     # A fresh launch should be ready to use.  Wake-word mode takes over after
     # the normal idle timeout instead of making Nova appear to sleep instantly.
     while not state.stopping():
+        from nova.utils.power import controller as power
+        for notice in power.drain_notices():
+            print_nova(notice)
+            speak(notice)
         if not awake:
             state.set_phase("sleeping","Say the wake word")
             print_status("asleep — say the wake word to wake me")
@@ -161,10 +165,15 @@ def _conversation(phase1, detector, monitor):
             timeout = 30.0
         else:
             timeout = None
+        power_poll = power.needs_polling()
+        if power_poll:
+            timeout = 1.0
         state.set_phase("listening","I'm listening")
         result = listen_and_transcribe(start_timeout_s=timeout)
 
         if result is None:  # nothing spoken within the window
+            if power_poll:
+                continue
             if detector:
                 print_status("quiet for a while — dozing off")
                 awake = False
@@ -184,6 +193,7 @@ def _conversation(phase1, detector, monitor):
         print_you(user_input)
 
         if is_exit_command(user_input):
+            power.cancel()
             speak("Goodbye!")
             print_status("goodbye")
             model_ladder.unload(get_active_model())

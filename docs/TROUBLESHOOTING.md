@@ -54,12 +54,30 @@ that dropped old APIs, or from Linux-only assumptions in upstream tooling.
   the whole adapter, exceeding Windows' command-line limit (`WinError 206`). Nova now encodes
   only a short loader and records the actual error and stage in `data/lighting-last-result.json`.
 - **GCC runs elevated** — the adapter checks the actual token elevation of both processes.
-  If GCC is elevated and Nova is not, Nova requests UAC for a separate, temporary RGB helper.
-  Approve the Windows prompt. Set `GCC_ALLOW_ELEVATION=0` to disable it. The helper selects
+  The installed bridge runs three fixed, administrator-owned tasks without per-command UAC.
+  Run `scripts/automation/install_lighting_bridge.py` once to install/update its protected copy
+  of the adapter. Only the fixed white/aorus/off task actions are exposed to normal Nova processes.
+  An elevated Nova session can also control GCC directly. Without either path, Nova requests
+  UAC for a separate temporary RGB helper. Set `GCC_ALLOW_ELEVATION=0` to disable that fallback. The helper selects
   saved RGB profiles only, verifies GCC's active selection, and minimizes GCC after success.
   If selection fails, it restores the previous window state.
-  No persistent task or service is installed. Its script and result are staged on the local
-  temporary drive, since elevated tokens may not see the project's mapped drive.
+  The fallback script and result are staged on the local temporary drive, since elevated tokens
+  may not see the project's mapped drive. The persistent bridge uses local protected paths.
+- **"Preset" is treated as a model** — incomplete requests such as `change to preset` now ask
+  which lighting preset; `to preset 5` executes directly. Restart Nova after Python source updates
+  so an older process cannot keep using the previous command matcher.
+
+### Startup elevation and PC power
+- Normal startup requests administrator access once. `--check` bypasses it, and `--no-admin`
+  or `NOVA_START_AS_ADMIN=0` opts out. It does not disable UAC or save an administrator password.
+- `set the computer to sleep` now routes directly rather than relying on model narration.
+  The native sleep path enables `SeShutdownPrivilege`, calls `SetSuspendState(False, False, False)`,
+  and checks the return value. [Microsoft's sleep API requirements](https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-setsuspendstate).
+- Shutdown/restart require the separate four-digit code, then wait 60 seconds unless explicitly
+  requested `now`. A visible cancel button and `cancel shutdown` stop the confirmation/countdown.
+  The timer is owned by Nova: [Windows' positive shutdown timeout implies forced app closure](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown),
+  so the final command uses `/t 0` without `/f`. Native failures are reported in the island/voice
+  loop and `data/power-action.json`; the assistant never reports an unexecuted action as complete.
 
 ### Other Ollama notes
 - **Nova reads its reasoning aloud** — qwen3 emits `<think>…</think>`. Fix: hide those blocks

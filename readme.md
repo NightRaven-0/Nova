@@ -15,6 +15,9 @@ Use `run_nova.bat`, or the existing virtual environment:
 
 `nova.py` is only a compatibility launcher. Application code is in `nova/`.
 `--check` verifies configuration and skill imports without opening audio devices.
+Normal startup requests Windows administrator access once, before loading audio or the model.
+After approval, commands run in that elevated Nova session. `--no-admin` or
+`NOVA_START_AS_ADMIN=0` opts out; `--check` never requests elevation.
 
 For a new installation, install `requirements.txt`, install Ollama, and pull `qwen3:8b`.
 Optional wake-word and alternative speech backends are in `requirements-optional.txt`.
@@ -82,12 +85,37 @@ notes in the troubleshooting guide. Nova reports the actual model tag when switc
 
 GCC lighting uses GCC's own launcher to restore its tray view, selects and verifies the
 requested preset, then minimizes GCC automatically. If selection fails, it restores the previous window state.
-If GCC runs as administrator, Nova requests a Windows UAC prompt for a separate RGB helper.
-Approve that prompt to select the preset. `GCC_ALLOW_ELEVATION=0` disables this helper.
-The helper is staged locally because elevated Windows processes may not see mapped drives.
+The installed RGB bridge runs three fixed tasks without per-command UAC. Its adapter and
+receipts live in `C:\Program Files\Nova RGB Bridge` with administrator-owned code; normal
+users can only read/run the fixed tasks. Setup or update it with
+`.\.venv\Scripts\python.exe scripts/automation/install_lighting_bridge.py` (one administrator prompt).
+Without the bridge, an elevated Nova session can control GCC directly; an unelevated session
+can request per-command UAC as a fallback (`GCC_ALLOW_ELEVATION=0` disables that fallback).
 
 - **Existing skills:** apps/sites, media/volume, notes, dictation, reminders, system stats,
   and confirmed PC sleep/shutdown/restart remain available.
+
+## PC power commands
+
+| Voice command | After the separately spoken confirmation code |
+| --- | --- |
+| `set the computer to sleep` | Request Windows sleep |
+| `shutdown` / `shut down my computer` | Start a 60-second countdown |
+| `shutdown now` | Skip the countdown |
+| `restart` / `restart now` | Same countdown/now behavior as shutdown |
+| `shutdown in five minutes` | Use the requested timer |
+| `cancel shutdown` / `cancel` | Cancel the pending confirmation or countdown |
+| `shutdown status` | Read the remaining time |
+
+Nova gives a fresh four-digit code. Say `confirm shutdown` (or `confirm sleep`/`confirm restart`)
+followed by those digits within 45 seconds. Digits can be spoken individually. The code is
+a second deliberate confirmation, not independent two-factor authentication. The island shows
+the code/countdown and a **Cancel power** button. Even `shutdown now` requires the code.
+No power action occurs on a request alone. Quitting Nova cancels its pending countdown.
+
+Before executing, Nova saves memory and session state. Sleep enables the required Windows
+shutdown privilege and checks `SetSuspendState`'s return value. Nova owns its countdown and
+uses Windows `/t 0` without `/f` at the end, preserving Windows' handling of unsaved applications.
 
 Voice capture retains 600 ms before speech detection and waits for 800 ms of silence at the
 end, preserving quiet opening words and short pauses. Whisper uses a beam size of 5 and hints

@@ -42,9 +42,9 @@ def _c(name: str) -> str:
 # reliably, so those are what we advertise in the banner.
 _EXIT_PHRASES = {
     "quit", "exit", "stop", "goodbye", "good bye", "bye", "bye bye",
-    "goodnight", "good night", "shutdown", "shut down", "quiet", "quits",
+    "goodnight", "good night", "quiet", "quits",
     "see you", "see ya", "that's all", "thats all", "that's it", "thats it",
-    "nova stop", "stop nova", "nova exit", "turn off", "power off",
+    "nova stop", "stop nova", "nova exit",
     "sign off", "log off", "close", "end", "exit nova",
 }
 
