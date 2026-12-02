@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory=$true)]
     [ValidateSet('white', 'aorus', 'lights off')][string]$Mode,
     [string]$GccDirectory = 'C:\Program Files\GIGABYTE\Control Center',
-    [string]$ResultPath = ''
+    [string]$ResultPath = '',
+    [switch]$BridgeRun
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -25,6 +26,8 @@ $uiHandle = [IntPtr]::Zero
 $success = $false
 $windowMinimized = $false
 $message = ''
+$bridgeMutex = $null
+$bridgeLockHeld = $false
 
 function Read-Controls($root) {
     $script:controls = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
@@ -182,6 +185,13 @@ function Apply-RgbPreset($root) {
 }
 
 try {
+    if ($BridgeRun) {
+        $script:stage = 'serialize RGB requests'
+        $bridgeMutex = [Threading.Mutex]::new($false,'Global\NovaRgbBridge')
+        try { $bridgeLockHeld = $bridgeMutex.WaitOne(15000) }
+        catch [Threading.AbandonedMutexException] { $bridgeLockHeld = $true }
+        if (-not $bridgeLockHeld) { throw 'Another RGB request is still running. Try again shortly.' }
+    }
     $map = @{'white'=@(1,'white'); 'aorus'=@(2,'aorus'); 'lights off'=@(5,'off')}
     $script:number, $script:label = $map[$Mode]
     [xml]$index = Get-Content -LiteralPath (Join-Path $GccDirectory 'RGBMotherboard\index.xml') -Raw
@@ -311,7 +321,9 @@ public static class NovaGccNative {
     }
 }
 $diagnostics = $script:controlSnapshot
-$resultJson = @{ok=$success; message=$message; stage=$script:stage; background_error=$script:backgroundError;
+if ($bridgeLockHeld) { $bridgeMutex.ReleaseMutex() }
+if ($null -ne $bridgeMutex) { $bridgeMutex.Dispose() }
+$resultJson = @{ok=$success; message=$message; mode=$Mode; run_id=[Guid]::NewGuid().ToString('N'); stage=$script:stage; background_error=$script:backgroundError;
   temporary_ui=$presented; window_minimized=$windowMinimized; window=$script:windowInfo; controls=$diagnostics; gcc_windows=$script:gccWindows;
   gcc_processes=$script:gccProcesses; rgb_navigation=$script:rgbNavigation; profiles=$script:profileDiagnostics;
   adapter_session=(Get-Process -Id $PID).SessionId} | ConvertTo-Json -Depth 5 -Compress

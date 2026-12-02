@@ -14,6 +14,12 @@ from nova.skills.lighting import preset_metadata, set_light_mode, resolve_mode, 
 
 
 class LightingTests(unittest.TestCase):
+    def setUp(self):
+        # These tests exercise the adapter, never a real installed scheduled task.
+        self.bridge = patch('nova.skills.lighting.run_preset', return_value=None)
+        self.bridge.start()
+        self.addCleanup(self.bridge.stop)
+
     def test_voice_phrases_skip_the_llm(self):
         phrases = {"Nova, change light mode to white": "white",
                    "preset 1": "white",
@@ -22,6 +28,8 @@ class LightingTests(unittest.TestCase):
                    "preset one": "white",
                    "preset two": "aorus",
                    "preset five": "lights off",
+                   "to preset 5": "lights off",
+                   "to preset two": "aorus",
                    "change light mode to aorus": "aorus",
                    "change light mode to lights off": "lights off",
                    "lights off": "lights off",
@@ -118,7 +126,8 @@ class LightingTests(unittest.TestCase):
 
     def test_unspecified_light_command_asks_for_preset(self):
         with patch("nova.brain.fastpath.dispatch") as dispatch:
-            self.assertIn("Which lighting preset", route_command("can you change the light")[0])
+            for phrase in ("can you change the light", "change to preset", "switch to preset", "to preset", "preset"):
+                self.assertIn("Which lighting preset", route_command(phrase)[0])
             dispatch.assert_not_called()
 
     def test_elevated_helper_stages_locally_and_reads_verified_result(self):

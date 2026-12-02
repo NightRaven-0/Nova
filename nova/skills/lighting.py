@@ -8,6 +8,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from nova.skills.registry import skill
+from nova.utils.lighting_bridge import run_preset
 
 PRESETS = {"white": (1, "white"), "aorus": (2, "aorus"), "lights off": (5, "off")}
 ALIASES = {"1": "white", "one": "white", "2": "aorus", "two": "aorus", "too": "aorus", "5": "lights off", "five": "lights off",
@@ -51,6 +52,10 @@ def set_light_mode(args):
     script = PROJECT_ROOT / "scripts" / "automation" / "set_gcc_lighting.ps1"
     powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     try:
+        response = run_preset(mode)
+        if response is not None:
+            _record_result(mode, response)
+            return response["message"] if response["ok"] else f"GCC lighting failed: {response['message']}"
         # Run the trusted local adapter as a command block; avoid relying on a
         # machine-specific .ps1 file association or script execution policy.
         # Encode only a small loader. Encoding the entire adapter exceeds
