@@ -111,7 +111,7 @@ def _elevated_adapter(powershell, script, mode, directory):
         launcher = (
             "$ErrorActionPreference='Stop'; "
             f"$rgbProcess = Start-Process -FilePath '{executable}' -Verb RunAs -WindowStyle Hidden "
-            f"-ArgumentList @('-NoProfile','-NonInteractive','-STA','-EncodedCommand','{encoded}') -PassThru; "
+            f"-ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-STA','-EncodedCommand','{encoded}') -PassThru; "
             "if (-not $rgbProcess.WaitForExit(90000)) { exit 124 }"
         )
         encoded_launcher = base64.b64encode(launcher.encode("utf-16-le")).decode("ascii")

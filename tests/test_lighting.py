@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import base64
 import subprocess
 import re
+import sys
+import os
 
 from nova.brain.fastpath import route_command
 from nova.skills.lighting import preset_metadata, set_light_mode, resolve_mode, _elevated_adapter
@@ -137,6 +139,33 @@ class LightingTests(unittest.TestCase):
             response = _elevated_adapter(Path("powershell.exe"), script, "aorus", Path("GCC"))
         self.assertFalse(response["ok"])
         self.assertIn("not approved", response["message"])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows adapter")
+    def test_powershell_adapter_parses_and_reads_gcc_profile_text(self):
+        adapter = Path(__file__).resolve().parents[1] / "scripts/automation/set_gcc_lighting.ps1"
+        command = r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$tokens=$null; $parseErrors=$null
+$ast=[System.Management.Automation.Language.Parser]::ParseFile('__ADAPTER__',[ref]$tokens,[ref]$parseErrors)
+if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+$definition=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Profile-Name'},$true)
+Invoke-Expression $definition.Extent.Text
+$item=[pscustomobject]@{Current=[pscustomobject]@{Name='Gigabyte.IC.Profile.ICFileInfoIndex'}}
+$item | Add-Member ScriptMethod FindAll {
+    param($scope,$condition)
+    @([pscustomobject]@{Current=[pscustomobject]@{Name='2'}}, [pscustomobject]@{Current=[pscustomobject]@{Name='aorus'}})
+}
+if ((Profile-Name $item) -ne 'aorus') { throw 'Profile text was not extracted from GCC data item.' }
+$named=[pscustomobject]@{Current=[pscustomobject]@{Name='Preset 1: white'}}
+if ((Profile-Name $named) -ne 'white') { throw 'Numbered preset label was not normalized.' }
+""".replace("__ADAPTER__", str(adapter).replace("'", "''"))
+        executable = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        encoded = base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+        result = subprocess.run([str(executable), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                                capture_output=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
 
 
 if __name__ == "__main__":
