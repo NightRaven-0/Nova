@@ -27,7 +27,7 @@ See [troubleshooting and model setup](docs/TROUBLESHOOTING.md) for the full Wind
 | Voice command | Model / behavior |
 | --- | --- |
 | `everyday mode` / `fast mode` | `qwen3:8b`, the startup default |
-| `smart mode` / `use the 14b model` | `qwen3:14b` |
+| `smart mode` / `switch to 14b` / `switch to fourteen B` | `qwen3:14b` |
 | `heavy mode` / `work mode` | `HEAVY_MODEL`, currently the installed `qwen3.6-nova:35b-a3b` |
 | `gaming mode` | `qwen3:4b`, remembering the exact prior model |
 | `done gaming` | Restore the prior model |
@@ -82,8 +82,18 @@ notes in the troubleshooting guide. Nova reports the actual model tag when switc
 GCC lighting first tries its existing window without forcing keyboard focus. If it needs
 visible UI, Nova temporarily shows GCC, selects the preset, and closes the window it opened
 or restores its previous minimized state. An already-visible GCC window stays open.
+If GCC runs as administrator, Nova requests a Windows UAC prompt for a separate RGB helper.
+Approve that prompt to select the preset. `GCC_ALLOW_ELEVATION=0` disables this helper.
+The helper is staged locally because elevated Windows processes may not see mapped drives.
 - **Existing skills:** apps/sites, media/volume, notes, dictation, reminders, system stats,
   and confirmed PC sleep/shutdown/restart remain available.
+
+Voice capture retains 600 ms before speech detection and waits for 800 ms of silence at the
+end, preserving quiet opening words and short pauses. Whisper uses a beam size of 5 and hints
+for preset/model names. Tune `MIC_SPEECH_THRESHOLD` if the microphone is unusually quiet or noisy.
+Local model requests allow 180 seconds for cold loads (`OLLAMA_READ_TIMEOUT_S`); a timeout
+reports a slow model separately from a connection failure. Direct model and lighting commands
+remain available while an interrupted generation is waiting to finish.
 
 ## Project layout
 

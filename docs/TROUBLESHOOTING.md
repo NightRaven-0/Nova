@@ -14,6 +14,13 @@ that dropped old APIs, or from Linux-only assumptions in upstream tooling.
   install. Fix: open a fresh terminal (or refresh `PATH` from the registry).
 
 ### GPU speech-to-text (faster-whisper)
+- **Only the last word is transcribed (for example "too" instead of "change to preset two")** —
+  the old recorder discarded audio before a fixed RMS threshold and ended after 450 ms of silence.
+  The recorder now retains 600 ms of pre-roll, uses a default RMS threshold of 0.008, and allows
+  an 800 ms pause. These capture changes address possible clipping; a real microphone retest
+  is still needed to assess a particular voice and room. Whisper now uses a beam size of 5
+  and vocabulary hints. Override `MIC_SPEECH_THRESHOLD`, `MIC_PREROLL_MS`, `UTTERANCE_SILENCE_MS`,
+  or `WHISPER_BEAM_SIZE` in `.env` as needed.
 - **`RuntimeError: Library cublas64_12.dll is not found or cannot be loaded`** — ctranslate2
   needs the CUDA 12 runtime. Fix: `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`;
   `nova/stt/whisper_stt.py` adds their `bin` folders to the DLL search path via
@@ -35,6 +42,25 @@ that dropped old APIs, or from Linux-only assumptions in upstream tooling.
   (handles LFS + integrity), not a raw HTTP GET.
 
 ### Brain (Ollama / qwen3)
+- **A timeout claims Ollama is offline or a model is missing** — the old client stopped reading
+  after 15 seconds and classified timeouts as connection failures. Local requests now allow
+  180 seconds for a cold model load, with separate timeout, missing-model, and connection messages.
+  `switch to 14B`, `switch to fourteen B`, `fourteen bee`, and `change the model to 14B` route
+  directly without asking the current model to call a tool. A larger read timeout does not
+  repair a model runner crash or make CPU-offloaded inference faster.
+
+### GCC lighting
+- **Every preset fails with a generic privileges message** — the old encoded command embedded
+  the whole adapter, exceeding Windows' command-line limit (`WinError 206`). Nova now encodes
+  only a short loader and records the actual error and stage in `data/lighting-last-result.json`.
+- **GCC runs elevated** — the adapter checks the actual token elevation of both processes.
+  If GCC is elevated and Nova is not, Nova requests UAC for a separate, temporary RGB helper.
+  Approve the Windows prompt. Set `GCC_ALLOW_ELEVATION=0` to disable it. The helper selects
+  saved RGB profiles only, verifies GCC's active selection, and restores the window state.
+  No persistent task or service is installed. Its script and result are staged on the local
+  temporary drive, since elevated tokens may not see the project's mapped drive.
+
+### Other Ollama notes
 - **Nova reads its reasoning aloud** — qwen3 emits `<think>…</think>`. Fix: hide those blocks
   before speaking. With streaming, a tag can arrive split across chunks (`<thi` + `nk>`), so
   `SentenceStream` in `nova/brain/gpt_llm.py` holds back a possible partial tag instead of regex-ing

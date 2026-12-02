@@ -5,9 +5,10 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import base64
 import subprocess
+import re
 
 from nova.brain.fastpath import route_command
-from nova.skills.lighting import preset_metadata, set_light_mode, resolve_mode
+from nova.skills.lighting import preset_metadata, set_light_mode, resolve_mode, _elevated_adapter
 
 
 class LightingTests(unittest.TestCase):
@@ -111,6 +112,31 @@ class LightingTests(unittest.TestCase):
         with patch("nova.brain.fastpath.dispatch") as dispatch:
             self.assertIn("Which lighting preset", route_command("can you change the light")[0])
             dispatch.assert_not_called()
+
+    def test_elevated_helper_stages_locally_and_reads_verified_result(self):
+        script = Path(__file__).resolve().parents[1] / "scripts/automation/set_gcc_lighting.ps1"
+        def elevated_run(args, **kwargs):
+            launcher = base64.b64decode(args[-1]).decode("utf-16-le")
+            self.assertIn("-Verb RunAs", launcher)
+            self.assertLess(len(subprocess.list2cmdline(args)), 8000)
+            child = base64.b64decode(re.search(r"'-EncodedCommand','([^']+)'", launcher)[1]).decode("utf-16-le")
+            staged = Path(re.search(r"ReadAllText\('([^']+)'", child)[1])
+            result = Path(re.search(r"-ResultPath '([^']+)'", child)[1])
+            self.assertNotEqual(staged, script)
+            self.assertEqual(staged.read_bytes(), script.read_bytes())
+            self.assertTrue(result.exists())
+            result.write_text('{"ok":true,"message":"Selected preset 2."}', encoding="utf-8-sig")
+            return SimpleNamespace(returncode=0)
+        with patch("nova.skills.lighting.subprocess.run", side_effect=elevated_run):
+            response = _elevated_adapter(Path("powershell.exe"), script, "aorus", Path("GCC"))
+        self.assertTrue(response["ok"])
+
+    def test_cancelled_elevation_never_claims_a_lighting_change(self):
+        script = Path(__file__).resolve().parents[1] / "scripts/automation/set_gcc_lighting.ps1"
+        with patch("nova.skills.lighting.subprocess.run", return_value=SimpleNamespace(returncode=1)):
+            response = _elevated_adapter(Path("powershell.exe"), script, "aorus", Path("GCC"))
+        self.assertFalse(response["ok"])
+        self.assertIn("not approved", response["message"])
 
 
 if __name__ == "__main__":

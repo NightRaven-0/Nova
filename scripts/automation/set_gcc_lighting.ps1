@@ -10,6 +10,8 @@ $script:stage = 'verify saved presets'
 $script:controls = @()
 $script:backgroundError = $null
 $script:windowInfo = $null
+$script:gccWindows = @()
+$script:gccProcesses = @()
 $window = $null
 $originalHandle = [IntPtr]::Zero
 $wasVisible = $false
@@ -39,9 +41,14 @@ function Profile-Name($item) {
 }
 
 function Find-GccWindow {
-    $processIds = @(Get-Process -Name GCC -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    $processes = @(Get-Process -Name GCC -ErrorAction SilentlyContinue)
+    $script:gccProcesses = @($processes | ForEach-Object { @{id=$_.Id; session=$_.SessionId; title=$_.MainWindowTitle} })
+    $processIds = @($processes | ForEach-Object { $_.Id })
     if (-not $processIds.Count) { return $null }
-    $candidates = @([NovaGccNative]::Windows() | Where-Object {
+    $windows = @([NovaGccNative]::Windows() | Where-Object { $_.ProcessId -in $processIds })
+    $script:gccWindows = @($windows | ForEach-Object { @{title=$_.Title; area=$_.Area; process_id=$_.ProcessId;
+        visible=[NovaGccNative]::IsWindowVisible($_.Handle)} })
+    $candidates = @($windows | Where-Object {
         $_.ProcessId -in $processIds -and $_.Title -match 'GIGABYTE|Control\s*Center|GCC' -and
         ($_.Area -gt 10000 -or [NovaGccNative]::IsIconic($_.Handle))
     } | Sort-Object @{Expression={ [NovaGccNative]::IsWindowVisible($_.Handle) }; Descending=$true}, @{Expression='Area'; Descending=$true})
@@ -269,7 +276,8 @@ $diagnostics = @($script:controls | Select-Object -First 180 | ForEach-Object {
     try { @{name=$_.Current.Name; id=$_.Current.AutomationId; class=$_.Current.ClassName; type=$_.Current.ControlType.ProgrammaticName} } catch {}
 })
 $resultJson = @{ok=$success; message=$message; stage=$script:stage; background_error=$script:backgroundError;
-  temporary_ui=$presented; window=$script:windowInfo; controls=$diagnostics} | ConvertTo-Json -Depth 5 -Compress
+  temporary_ui=$presented; window=$script:windowInfo; controls=$diagnostics; gcc_windows=$script:gccWindows;
+  gcc_processes=$script:gccProcesses; adapter_session=(Get-Process -Id $PID).SessionId} | ConvertTo-Json -Depth 5 -Compress
 if ($ResultPath) { [IO.File]::WriteAllText($ResultPath, $resultJson, [Text.Encoding]::UTF8) }
 $resultJson
 if (-not $success) { exit 1 }
